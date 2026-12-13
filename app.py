@@ -87,7 +87,6 @@ if not is_authenticated():
                     st.error(f"Ошибка регистрации: {e}")
 
     st.stop()
-```
 
 А в боковой панели сайта добавь:
 
