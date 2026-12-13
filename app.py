@@ -34,52 +34,63 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-if not is_authenticated():
+st.set_page_config(
+    page_title="PLANWISE AI",
+    page_icon="📐",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
+
+# ============================================================
+# 0. АВТОРИЗАЦИЯ
+# ============================================================
+
+if not is_authenticated():
     st.title("PLANWISE AI")
     st.subheader("Добро пожаловать!")
 
     tab1, tab2 = st.tabs(["Вход", "Регистрация"])
 
     with tab1:
-        email = st.text_input("Email", key="login_email")
-        password = st.text_input(
+        login_email = st.text_input("Email", key="login_email")
+        login_password = st.text_input(
             "Пароль",
             type="password",
-            key="login_password"
+            key="login_password",
         )
 
-        if st.button("Войти", use_container_width=True):
+        if st.button("Войти", use_container_width=True, key="btn_login"):
             try:
-                login_user(email, password)
+                login_user(login_email, login_password)
                 st.success("Вход выполнен!")
                 st.rerun()
             except Exception as e:
                 st.error(f"Ошибка входа: {e}")
 
     with tab2:
-        email = st.text_input("Email", key="reg_email")
-        password = st.text_input(
+        reg_email = st.text_input("Email", key="reg_email")
+        reg_password = st.text_input(
             "Пароль",
             type="password",
-            key="reg_password"
+            key="reg_password",
         )
-        password2 = st.text_input(
+        reg_password2 = st.text_input(
             "Повтори пароль",
             type="password",
-            key="reg_password2"
+            key="reg_password2",
         )
 
-        if st.button("Создать аккаунт", use_container_width=True):
-            if not email or not password:
+        if st.button("Создать аккаунт", use_container_width=True, key="btn_register"):
+            if not reg_email or not reg_password:
                 st.warning("Заполни все поля")
-            elif password != password2:
+            elif reg_password != reg_password2:
                 st.error("Пароли не совпадают")
-            elif len(password) < 8:
+            elif len(reg_password) < 8:
                 st.error("Пароль должен содержать минимум 8 символов")
             else:
                 try:
-                    register_user(email, password)
+                    register_user(reg_email, reg_password)
                     st.success(
                         "Аккаунт создан. Проверь почту для подтверждения."
                     )
@@ -88,47 +99,13 @@ if not is_authenticated():
 
     st.stop()
 
-st.sidebar.write(
-    f"Аккаунт: {st.session_state['user_email']}"
-)
 
-if st.sidebar.button("Выйти"):
+# Кнопка выхода и аккаунт в боковой панели
+st.sidebar.write(f"Аккаунт: {st.session_state.get('user_email', '')}")
+
+if st.sidebar.button("Выйти", key="btn_logout"):
     logout_user()
-
-
-<box border radius="xl" padding={3} gap={3}>
-  <box align=center gap={1}>
-    <title size="2xl" color="default">PLANWISE AI</title>
-    <text color="secondary" size="xs">ARCHITECTURE ASSISTANT</text>
-    <title size="lg">Добро пожаловать!</title>
-    <text color="secondary" size="sm">Войди в аккаунт или создай новый</text>
-  </box>
-  {@body const [tab,setTab] = DIL.useState("Вход")}
-  {@body const [email,setEmail] = DIL.useState("")}
-  {@body const [password,setPassword] = DIL.useState("")}
-  <segmented-control block options={[{"label":"Вход","value":"Вход"},{"label":"Регистрация","value":"Регистрация"}]} value={tab} onChange={setTab}/>
-  <box gap={2}>
-    <label>Email</label>
-    <input value={email} onChange={setEmail} placeholder="example@gmail.com"/>
-    <label>Пароль</label>
-    <input value={password} onChange={setPassword} inputType="password" placeholder="Минимум 8 символов"/>
-    {#if tab === "Регистрация"}
-      <label>Повтори пароль</label>
-      <input inputType="password" placeholder="Повтори пароль"/>
-    {/if}
-    <button block disabled={!email || !password} onClick={() => {}}> {tab === "Вход" ? "Войти" : "Создать аккаунт"} </button>
-    <text color="secondary" size="xs" textAlign="center">Демонстрация внешнего вида. Форма не подключена к базе данных.</text>
-  </box>
-</box>
-
-## Давай подключим это к твоему настоящему сайту
-
-Чтобы не сломать текущий дизайн, анализ чертежей, чат Gemini, бюджет и остальные разделы, мне нужны два файла:
-
-1. Твой актуальный `app.py`.
-2. Твой актуальный `database.py`, если ты уже его создала.
-
-Пришли их сюда. Я встрою регистрацию и авторизацию прямо в существующий проект, подключу личные данные через Supabase и подготовлю полный код файлов для GitHub.
+    st.rerun()
 
 LANGS = {
     "Русский": "ru",
