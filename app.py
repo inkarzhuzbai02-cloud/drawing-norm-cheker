@@ -88,16 +88,12 @@ if not is_authenticated():
 
     st.stop()
 
-А в боковой панели сайта добавь:
-
-```python
 st.sidebar.write(
     f"Аккаунт: {st.session_state['user_email']}"
 )
 
 if st.sidebar.button("Выйти"):
     logout_user()
-```
 
 Это базовая форма. После входа пользователь попадёт в основную часть сайта.
 
