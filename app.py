@@ -1,10 +1,3 @@
-from auth import (
-    get_supabase,
-    register_user,
-    login_user,
-    logout_user,
-    is_authenticated
-)
 import os
 import re
 import html
@@ -20,6 +13,21 @@ from urllib.parse import urljoin, urlparse
 import streamlit as st
 import pandas as pd
 
+from auth import (
+    register_user,
+    login_user,
+    logout_user,
+    is_authenticated,
+)
+from db import (
+    load_user_data,
+    save_project,
+    delete_project,
+    save_report,
+    save_chat_message,
+    clear_chat,
+    save_state,
+)
 from analyzer import analyze_drawing_bytes
 from chat_bot import ask_model, get_api_key as get_groq_key
 
@@ -28,12 +36,6 @@ from chat_bot import ask_model, get_api_key as get_groq_key
 # 1. CONFIG
 # ============================================================
 
-st.set_page_config(
-    page_title="PLANWISE AI",
-    page_icon="📐",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
 st.set_page_config(
     page_title="PLANWISE AI",
     page_icon="📐",
@@ -100,12 +102,17 @@ if not is_authenticated():
     st.stop()
 
 
-# Кнопка выхода и аккаунт в боковой панели
+# Загрузка данных пользователя из Supabase (один раз за сессию).
+# Вызывается до чтения языка и страницы, чтобы они восстановились.
+load_user_data()
+
+
 st.sidebar.write(f"Аккаунт: {st.session_state.get('user_email', '')}")
 
 if st.sidebar.button("Выйти", key="btn_logout"):
     logout_user()
     st.rerun()
+
 
 LANGS = {
     "Русский": "ru",
@@ -388,6 +395,7 @@ UI_TRANSLATIONS = {
         "Предварительное соответствие": "Preliminary compliance", "Категория:": "Category:", "Пункт:": "Clause:", "Статус:": "Status:", "Замечание:": "Note:", "Доказательство:": "Evidence:", "Рекомендация:": "Recommendation:", "Не удалось проверить": "Could not be checked", "Недостающие данные": "Missing data", "Открыть": "Open", "Здание недели": "Building of the week",
     },
 }
+
 
 def tx(text):
     """Перевод статической подписи интерфейса на выбранный язык."""
@@ -1317,6 +1325,7 @@ with st.sidebar:
             ),
         ):
             st.session_state.page = key
+            save_state(page=key)
             st.rerun()
 
     st.divider()
@@ -1329,6 +1338,7 @@ with st.sidebar:
 
     if LANGS[selected_language] != lang:
         st.session_state.language = LANGS[selected_language]
+        save_state(language=LANGS[selected_language])
         st.rerun()
 
     st.divider()
@@ -1353,6 +1363,56 @@ def section_title(title, description=None):
         )
 
 
+def parse_score(value):
+    """Достаёт число из 65, 65.0, '65', '65/100', '65 балла'."""
+    if isinstance(value, bool):
+        return None
+
+    if isinstance(value, (int, float)):
+        return float(value)
+
+    if isinstance(value, str):
+        match = re.search(r"\d+(?:[.,]\d+)?", value)
+
+        if match:
+            return float(match.group().replace(",", "."))
+
+    return None
+
+
+def calculate_score_from_checks(checks):
+    """Балл = среднее по пунктам: ok = 1, warning = 0.5, error = 0.
+    Пункты без статуса и «не удалось проверить» не учитываются."""
+    weights = {"ok": 1.0, "warning": 0.5, "error": 0.0}
+
+    values = [
+        weights[item.get("status")]
+        for item in checks
+        if isinstance(item, dict) and item.get("status") in weights
+    ]
+
+    if not values:
+        return None
+
+    return round(sum(values) / len(values) * 100)
+
+
+def get_report_score(report):
+    """Итоговый балл 0–100. Если есть проверки, считаем по ним,
+    иначе берём score из ответа ИИ."""
+    checks = report.get("checks") or []
+
+    score = calculate_score_from_checks(checks)
+
+    if score is None:
+        score = parse_score(report.get("score"))
+
+    if score is None:
+        return 0
+
+    return max(0, min(100, round(score)))
+
+
 def show_report(report):
     if "error" in report:
         st.error(report["error"])
@@ -1360,12 +1420,7 @@ def show_report(report):
 
     st.subheader(tr["result"])
 
-    try:
-        score = float(report.get("score", 0))
-    except (ValueError, TypeError):
-        score = 0
-
-    score = max(0, min(100, score))
+    score = get_report_score(report)
 
     st.metric(
         "Предварительное соответствие",
@@ -1438,12 +1493,16 @@ def add_news_to_chat(article):
         f"Ссылка: {article['url']}"
     )
 
-    st.session_state.chat.append({
+    message = {
         "role": "user",
         "content": prompt,
-    })
+    }
+
+    st.session_state.chat.append(message)
+    save_chat_message(message)
 
     st.session_state.page = "assistant"
+    save_state(page="assistant")
     st.rerun()
 
 
@@ -1494,7 +1553,6 @@ def render_news_card(article, index):
         use_container_width=True,
     ):
         add_news_to_chat(article)
-
 
 
 # Дополнительные подписи интерфейса
@@ -1638,6 +1696,7 @@ if page == "dashboard":
                 use_container_width=True,
             ):
                 st.session_state.page = target
+                save_state(page=target)
                 st.rerun()
 
     st.divider()
@@ -1853,7 +1912,7 @@ if page == "dashboard":
         for report in reversed(st.session_state.reports[-3:]):
             st.write(
                 f'📐 {report.get("building_type", "Объект")} · '
-                f'{report.get("score", 0)}/100'
+                f'{get_report_score(report):.0f}/100'
             )
     else:
         st.info(dt["no_reports"])
@@ -1906,12 +1965,14 @@ elif page == "projects":
 
     if submitted:
         if name.strip():
-            st.session_state.projects.append({
+            project = {
                 "name": name.strip(),
                 "type": project_type,
                 "budget": budget,
-            })
+            }
 
+            save_project(project)
+            st.session_state.projects.append(project)
             st.session_state.total_budget += budget
 
             st.success(tx("Проект создан!"))
@@ -1933,6 +1994,7 @@ elif page == "projects":
                     tx("Удалить"),
                     key=f"delete_project_{i}",
                 ):
+                    delete_project(project["id"])
                     st.session_state.total_budget -= project["budget"]
                     st.session_state.projects.pop(i)
                     st.rerun()
@@ -2038,9 +2100,11 @@ elif page == "analysis":
                         }
 
                     if "error" not in report:
+                        report["score"] = get_report_score(report)
                         report["building_type"] = building_type
                         report["city"] = city
                         st.session_state.reports.append(report)
+                        save_report(report)
 
                     show_report(report)
 
@@ -2069,6 +2133,7 @@ elif page == "assistant":
     with col2:
         if st.button("Очистить чат", use_container_width=True):
             st.session_state.chat = []
+            clear_chat()
             st.rerun()
 
     # Вывод истории переписки
@@ -2083,10 +2148,13 @@ elif page == "assistant":
 
     if user_prompt:
 
-        st.session_state.chat.append({
+        user_message = {
             "role": "user",
             "content": user_prompt,
-        })
+        }
+
+        st.session_state.chat.append(user_message)
+        save_chat_message(user_message)
 
         with st.chat_message("user"):
             st.markdown(user_prompt)
@@ -2105,10 +2173,13 @@ elif page == "assistant":
 
                     st.markdown(answer)
 
-                    st.session_state.chat.append({
+                    assistant_message = {
                         "role": "assistant",
                         "content": answer,
-                    })
+                    }
+
+                    st.session_state.chat.append(assistant_message)
+                    save_chat_message(assistant_message)
 
                 except Exception as e:
                     st.error(str(e))
@@ -2367,14 +2438,7 @@ elif page == "analytics":
         len(st.session_state.reports),
     )
 
-    scores = []
-
-    for report in st.session_state.reports:
-        try:
-            if "score" in report:
-                scores.append(float(report["score"]))
-        except (ValueError, TypeError):
-            continue
+    scores = [get_report_score(r) for r in st.session_state.reports]
 
     average = sum(scores) / len(scores) if scores else 0
 
