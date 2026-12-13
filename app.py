@@ -1,3 +1,10 @@
+from auth import (
+    get_supabase,
+    register_user,
+    login_user,
+    logout_user,
+    is_authenticated
+)
 import os
 import re
 import html
