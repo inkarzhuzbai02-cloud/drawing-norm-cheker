@@ -13,9 +13,67 @@ from google.genai import types
 
 
 BASE_DIR = Path(__file__).resolve().parent
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
-MAX_ATTEMPTS = 4
-RETRY_DELAYS = (2, 4, 8)
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODELS = "gemini-3.1-flash-lite"
+MAX_MODELS = 3
+ATTEMPTS_PER_MODEL = 2
+TRANSIENT_CODES = {408, 500, 502, 503, 504, 529}
+
+
+def get_model_setting(name, default):
+    value = os.getenv(name)
+    if value is None:
+        # Поддержка Streamlit Secrets без обязательной зависимости FastAPI от Streamlit.
+        try:
+            import streamlit as st
+            value = st.secrets.get(name)
+        except Exception:
+            value = None
+    return str(default if value is None else value).strip().strip('"').strip("'")
+
+
+def configured_models():
+    primary = get_model_setting("GEMINI_MODEL", DEFAULT_MODEL) or DEFAULT_MODEL
+    fallback = get_model_setting("GEMINI_FALLBACK_MODELS", DEFAULT_FALLBACK_MODELS)
+    models = []
+    for name in [primary, *fallback.split(",")]:
+        name = name.strip()
+        if name.startswith("models/"):
+            name = name[7:]
+        if name and re.fullmatch(r"[a-zA-Z0-9._-]+", name) and name not in models:
+            models.append(name)
+    return models[:MAX_MODELS] or [DEFAULT_MODEL]
+
+
+def api_error_code(error):
+    code = getattr(error, "code", None)
+    if code is None:
+        code = getattr(getattr(error, "response", None), "status_code", None)
+    try:
+        code = int(code)
+        if 400 <= code <= 599:
+            return code
+    except (ValueError, TypeError):
+        pass
+    match = re.match(r"\s*(4\d\d|5\d\d)\b", str(error))
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def is_transient(error):
+    code = api_error_code(error)
+    if code is not None:
+        return code in TRANSIENT_CODES
+    kind = type(error).__name__.lower()
+    return any(x in kind for x in (
+        "timeout", "connecterror", "connectionerror", "readerror",
+        "remoteprotocolerror",
+    )) or "unavailable" in str(error).lower()
+
+
+class AllModelsUnavailable(RuntimeError):
+    pass
 
 NORM_CATALOG_URL = "https://new-shop.ksm.kz/egfntd/ntdgo/kds/"
 
@@ -208,6 +266,14 @@ def get_client(api_key: str):
     key = api_key.strip().strip('"').strip("'")
     if key.lower().startswith("bearer "):
         raise ValueError("Нужен API key из Google AI Studio, а не OAuth Bearer-токен.")
+    # По возможности отключаем вложенные повторы SDK, чтобы лимит
+    # попыток задавался исключительно нашим кодом переключения.
+    if hasattr(types, "HttpRetryOptions") and hasattr(types, "HttpOptions"):
+        options = types.HttpOptions(
+            timeout=90000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        )
+        return genai.Client(api_key=key, http_options=options)
     return genai.Client(api_key=key)
 
 
@@ -280,36 +346,52 @@ def extract_json(text: str) -> dict:
     return result
 
 
-def generate_with_retry(client, image, prompt):
+def generate_with_retry(api_key, image, prompt):
+    """Ограниченные повторы и резервная модель, без повторов при квоте/ключе."""
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM_PROMPT,
         response_mime_type="application/json",
-        temperature=0.1,
     )
-    last_error = None
-    for attempt in range(MAX_ATTEMPTS):
-        try:
-            response = client.models.generate_content(
-                model=MODEL_NAME,
-                contents=[image, prompt],
-                config=config,
-            )
-            if not getattr(response, "text", None):
-                raise ValueError("Gemini вернул пустой ответ.")
-            return response
-        except Exception as exc:
-            last_error = exc
-            message = str(exc).lower()
-            retryable = any(token in message for token in (
-                "503", "unavailable", "high demand", "429",
-                "resource_exhausted", "500", "internal server error",
-                "timeout", "timed out", "connection reset",
-                "connection error", "temporarily",
-            ))
-            if not retryable or attempt == MAX_ATTEMPTS - 1:
-                raise
-            time.sleep(RETRY_DELAYS[attempt] + random.uniform(0, 0.8))
-    raise RuntimeError(f"Gemini временно недоступен: {last_error}")
+    failures = []
+    for model in configured_models():
+        for attempt in range(ATTEMPTS_PER_MODEL):
+            client = None
+            try:
+                client = get_client(api_key)
+                response = client.models.generate_content(
+                    model=model,
+                    contents=[image, prompt],
+                    config=config,
+                )
+                if not getattr(response, "text", None):
+                    raise ValueError("Gemini вернул пустой ответ.")
+                # Проверяем JSON до завершения попытки; не выдаём сбой за отчёт.
+                data = extract_json(response.text)
+                return data, model
+            except Exception as error:
+                code = api_error_code(error)
+                if code == 404:
+                    failures.append(f"{model}: 404 NOT_FOUND")
+                    break
+                if not is_transient(error):
+                    raise
+                if attempt == ATTEMPTS_PER_MODEL - 1:
+                    failures.append(
+                        f"{model}: {code or type(error).__name__}"
+                    )
+                    break
+                time.sleep(2 + random.uniform(0, 0.5))
+            finally:
+                if client is not None:
+                    try:
+                        client.close()
+                    except Exception:
+                        pass
+    raise AllModelsUnavailable(
+        "Основная и резервные модели не ответили. "
+        + "; ".join(failures)
+        + ". Попробуй позже или проверь доступность моделей в Google AI Studio."
+    )
 
 
 def calculate_score(checks: list[dict]) -> tuple[int | None, str, int, int, int]:
@@ -488,7 +570,6 @@ def analyze_drawing_bytes(
     try:
         if not image_bytes:
             raise ValueError("Файл чертежа пустой.")
-        client = get_client(api_key)
         image = prepare_image(image_bytes)
 
         building_key, building_label = detect_building_type(notes, building_type)
@@ -527,19 +608,28 @@ def analyze_drawing_bytes(
 
 Верни JSON строго по системной схеме.
 """
-        response = generate_with_retry(client, image, prompt)
-        data = extract_json(response.text)
-        return normalize_report(data, building_key, building_label, city_key)
+        data, model_used = generate_with_retry(api_key, image, prompt)
+        report = normalize_report(data, building_key, building_label, city_key)
+        report["model_used"] = model_used
+        return report
 
     except Exception as error:
-        message = str(error)
-        low = message.lower()
-        if "401" in low or "unauthenticated" in low or "api key not valid" in low:
-            message = "Gemini не принимает GEMINI_API_KEY. Проверь API key в Google AI Studio. " + message
-        elif "429" in low or "resource_exhausted" in low:
-            message = "Превышена квота Gemini API. Проверь лимиты проекта. " + message
-        elif "503" in low or "unavailable" in low:
-            message = "Gemini временно перегружен. Повторные попытки не помогли. " + message
+        code = api_error_code(error)
+        low = str(error).lower()
+        if isinstance(error, AllModelsUnavailable):
+            message = str(error)
+        elif code in (401, 403) or "api key not valid" in low or "api_key_invalid" in low:
+            message = "Gemini не принимает GEMINI_API_KEY. Проверь ключ и доступ к проекту."
+        elif code == 429 or "resource_exhausted" in low:
+            message = "Превышена квота Gemini API (429). Проверь лимиты проекта."
+        elif code == 400:
+            message = "Gemini отклонил параметры запроса (400 INVALID_ARGUMENT)."
+        elif isinstance(error, ValueError) and (
+            "gemini_api_key" in low or "oauth" in low or "файл чертежа пустой" in low
+        ):
+            message = str(error)
+        else:
+            message = "Ошибка " + type(error).__name__ + (f" ({code})" if code else "") + ". Проверь изображение и журнал приложения."
 
         return {
             "error": f"Ошибка анализа: {message}",
