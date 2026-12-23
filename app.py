@@ -44,6 +44,170 @@ st.set_page_config(
 )
 
 
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
+:root {
+    --bg: #f4f1fc;
+    --sidebar: #fcfbff;
+    --panel: #ffffff;
+    --panel-hover: #faf7ff;
+    --border: #e7e1f0;
+    --text: #27223a;
+    --muted: #625c75;
+    --accent: #7643c7;
+    --accent-strong: #6136ad;
+    --accent-soft: #eee6fc;
+    --success: #187761;
+    --warning: #976018;
+    --danger: #b3385c;
+}
+html, body, [class*="css"] { font-family: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.stApp {
+    background: radial-gradient(ellipse at 6% 98%, #f7d9ed 0%, transparent 38%), radial-gradient(ellipse at 94% 6%, #dde8fb 0%, transparent 42%), linear-gradient(140deg,#eae6f4 0%,#f9f6ff 45%,#f3e9f8 100%);
+    color: var(--text);
+    min-height:100vh;
+}
+[data-testid="stAppViewContainer"], [data-testid="stMain"] { background: transparent; }
+[data-testid="stMarkdownContainer"] p { color:var(--muted); }
+[data-testid="stChatInput"] textarea { color:var(--text)!important; background:#fff!important; }
+[data-testid="stChatInput"] { background:#fff; border-radius:16px; }
+[data-testid="stAlert"] { border:1px solid var(--border); border-radius:14px; }
+header[data-testid="stHeader"] { background: rgba(248,245,255,.72); backdrop-filter: blur(16px); }
+.block-container {
+    max-width: 1440px; padding: 2rem 2.25rem 3rem; margin-top: .75rem; margin-bottom: 1.5rem;
+}
+section[data-testid="stSidebar"] {
+    background: rgba(255,255,255,.93); border-right: 1px solid rgba(222,215,236,.95);
+    box-shadow: 10px 0 40px rgba(67,47,99,.06);
+}
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding: 1.3rem .9rem 1.5rem; }
+section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .42rem; }
+section[data-testid="stSidebar"] * { color: var(--text); }
+.sidebar-brand { display:flex; align-items:center; gap:12px; padding: 15px 4px 21px; }
+.brand-mark {
+    width:42px; height:42px; border-radius:14px; flex-shrink:0;
+    display:grid; place-items:center; color:#fff !important; font-weight:800;
+    background: linear-gradient(145deg,#a994ef,#7946cb 70%);
+    box-shadow:0 5px 12px rgba(118,67,199,.24); font-size:24px;
+}
+.sidebar-brand h2 { margin:0; padding:0; font-size:19px; letter-spacing:-.7px; font-weight:800; }
+.sidebar-brand p { margin:2px 0 0; padding:0; font-size:10px; font-weight:600; color:var(--muted); }
+section[data-testid="stSidebar"] .stButton button {
+    justify-content:flex-start; text-align:left; padding:.62rem .8rem; min-height:44px;
+    font-weight:650; border-radius:12px; box-shadow:none; transform:none!important;
+}
+section[data-testid="stSidebar"] .stButton button[kind="secondary"] {
+    background:transparent; border:1px solid transparent; color:var(--muted)!important;
+}
+section[data-testid="stSidebar"] .stButton button[kind="secondary"]:hover { background:#f3edf9; border-color:#e9dff5; }
+section[data-testid="stSidebar"] .stButton button[kind="primary"] {
+    background:linear-gradient(110deg,#e9ddfa,#f3edff); border:1px solid #e4d7fa;
+    color:#6030ac!important;
+}
+section[data-testid="stSidebar"] .stButton button[kind="primary"] * { color:#6030ac!important; }
+.account-panel { display:flex; align-items:center; gap:10px; padding:12px 8px; border-top:1px solid var(--border); }
+.account-avatar { width:34px; height:34px; border-radius:50%; background:#e9dff8; color:#6030ac!important; display:grid; place-items:center; font-weight:800; flex-shrink:0; }
+.account-email { font-size:12px; overflow-wrap:anywhere; font-weight:650; }
+h1,h2,h3,h4 { color:var(--text)!important; letter-spacing:-.65px; font-weight:750; }
+h1 { font-size:clamp(1.85rem,3.2vw,2.65rem)!important; line-height:1.2!important; }
+h2 { font-size:1.35rem!important; }
+h3 { font-size:1.12rem!important; }
+p,label,[data-testid="stCaptionContainer"] { color:var(--muted); }
+a { color:var(--accent-strong)!important; font-weight:650; }
+a:hover { color:#4f279b!important; }
+hr { border-color:var(--border); opacity:.8; }
+.stButton button,.stDownloadButton button,.stFormSubmitButton button {
+    border-radius:12px; min-height:42px; padding: .55rem 1.15rem; font-weight:700;
+    background:#ffffff; color:var(--accent-strong)!important; border:1px solid #ded3ee;
+    box-shadow:0 2px 6px rgba(62,40,104,.04); transition:background .15s,border-color .15s,box-shadow .15s;
+}
+.stButton button:hover,.stDownloadButton button:hover,.stFormSubmitButton button:hover {
+    border-color:#a987da; background:#f6f0ff; box-shadow:0 5px 12px rgba(62,40,104,.09);
+}
+.stButton button[kind="primary"],.stFormSubmitButton button[kind="primary"] {
+    background:linear-gradient(120deg,#9860e7,#7040ca); color:#ffffff!important; border:1px solid #7d48cb;
+    box-shadow:0 5px 13px rgba(116,66,197,.2);
+}
+.stButton button[kind="primary"] p,.stFormSubmitButton button[kind="primary"] p {color:#fff;}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible { outline:3px solid #bba1ed!important; outline-offset:3px; }
+input,textarea { color:var(--text)!important; }
+[data-baseweb="input"],[data-baseweb="textarea"],[data-baseweb="select"] > div {
+    background:#ffffff!important; border-color:#ddd4ea!important; border-radius:12px!important;
+}
+[data-baseweb="select"] * { color:var(--text)!important; }
+[data-testid="stMetric"], .metric-card {
+    background:rgba(255,255,255,.91); border:1px solid rgba(226,218,239,.95);
+    border-radius:20px; padding:17px 19px; box-shadow:0 8px 24px rgba(61,42,95,.045);
+}
+[data-testid="stMetricLabel"] { color:var(--muted)!important; }
+[data-testid="stMetricValue"] { color:var(--text)!important; font-weight:800; letter-spacing:-1px; }
+[data-testid="stFileUploader"] { background:#fff; border:1px dashed #bfa6e3; border-radius:18px; padding:15px; }
+[data-testid="stExpander"],[data-testid="stChatMessage"],[data-testid="stForm"] {
+    background:rgba(255,255,255,.95); border:1px solid var(--border); border-radius:17px;
+}
+[data-testid="stProgressBar"] > div > div { background:linear-gradient(90deg,#9362de,#b8a0fa); }
+.page-intro { margin:0 0 16px; }
+.page-intro h1 { margin:0 0 5px; padding:0; }
+.page-intro p { margin:0; font-size:14px; line-height:1.6; }
+.metric-card { min-height:150px; display:flex; flex-direction:column; justify-content:space-between; }
+.metric-top { display:flex; align-items:center; gap:9px; font-size:12px; font-weight:700; color:var(--muted); }
+.metric-icon { display:grid; place-items:center; flex:none; width:33px; height:33px; border-radius:11px; font-size:17px; background:#efe6fc; color:#7241bc; }
+.metric-icon.mint { background:#e4f5ee; color:#207962; }
+.metric-icon.blue { background:#e7effc; color:#36639b; }
+.metric-icon.peach { background:#fbe7ee; color:#a9466a; }
+.metric-value { font-size:clamp(22px,2.5vw,35px); min-width:0; letter-spacing:-1.3px; line-height:1.1; font-weight:800; color:var(--text); overflow-wrap:anywhere; margin:14px 0 4px; }
+.metric-foot { font-size:11px; color:var(--muted); line-height:1.35; }
+.dashboard-panel,.feature-card,.idea-card,.tool-card,.news-card {
+    background:rgba(255,255,255,.92); border:1px solid var(--border); border-radius:20px;
+    padding:20px; box-shadow:0 8px 24px rgba(61,42,95,.045);
+}
+.dashboard-panel { padding:22px; }
+.dashboard-panel h3,.feature-card h3,.idea-card h3 { margin:0 0 10px; padding:0; }
+.dashboard-panel p { font-size:13px; line-height:1.6; }
+.report-table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; }
+.report-table th { font-size:11px; color:var(--muted); font-weight:650; }
+.report-table th,.report-table td { padding:12px 5px; border-bottom:1px solid #eee9f4; }
+.report-table tr:last-child td { border-bottom:0; }
+.report-label { font-weight:700; color:var(--text); }
+.report-chip { display:inline-block; padding:5px 9px; border-radius:8px; background:#eee7f9; color:#6135a8; font-weight:700; white-space:nowrap; font-size:12px; }
+.report-chip.pending { color:#746a81; background:#f0edf4; }
+.table-wrap { overflow-x:auto; }
+.assistant-panel { border-radius:20px; padding:22px; color:#fff; background:radial-gradient(circle at top right,#d8b6fa 0%,transparent 44%),linear-gradient(140deg,#7041c2,#9d64e5 78%); box-shadow:0 10px 25px rgba(110,62,185,.16); }
+.assistant-panel h3,.assistant-panel p {color:#fff!important; margin:0 0 9px; padding:0;}
+.assistant-panel p {font-size:13px;line-height:1.65;max-width:360px;}
+.assistant-badge {display:inline-flex;align-items:center;justify-content:center;width:37px;height:37px;border-radius:12px;background:rgba(255,255,255,.22);margin-bottom:13px;font-size:20px;}
+.section-description { color:var(--muted);font-size:14px;margin-top:-5px;margin-bottom:16px; }
+.section-eyebrow { color:#7643c7;font-size:12px;font-weight:750;margin-bottom:5px;letter-spacing:.5px; }
+.tool-card { min-height:93px; padding:14px 15px; display:flex; align-items:center; gap:12px; transition:border-color .2s; }
+.tool-card:hover { border-color:#bb9be2; }
+.tool-icon { display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:#f1e8fc;font-size:21px;flex-shrink:0; }
+.tool-title { color:var(--text);font-size:14px;font-weight:750;line-height:1.4; }
+.news-card { min-height:210px; padding:19px; transition:border-color .2s; }
+.news-card:hover { border-color:#bb9be2; }
+.news-meta { color:#7645b7;font-size:11px;font-weight:750;margin-bottom:12px; }
+.news-title { color:var(--text);font-size:16px;font-weight:750;line-height:1.45;margin-bottom:10px; }
+.news-description { color:var(--muted);font-size:13px;line-height:1.65;margin-bottom:13px; }
+.news-source { color:#7645b7;font-size:11px;font-weight:700; }
+.feature-card { min-height:220px; }
+.feature-card p,.idea-card p { font-size:13px;line-height:1.65; }
+.feature-tag { display:inline-block;color:#6336aa;background:#f0e7fc;padding:6px 10px;border-radius:9px;font-size:10px;font-weight:750;margin-bottom:12px; }
+.idea-card { background:linear-gradient(135deg,#fcf8ff,#eee7fb);min-height:220px; }
+.idea-label { color:#7643c7;font-size:11px;font-weight:750;margin-bottom:12px; }
+.info-panel { background:rgba(255,255,255,.92);border:1px solid var(--border);border-left:3px solid #9e78e4;border-radius:14px;padding:15px 19px;margin:12px 0; }
+.info-panel p {margin:0;line-height:1.65;}
+.status-dot {color:var(--success);}
+@media(max-width: 800px) {
+    .block-container { padding:1.3rem 1rem 2rem;margin-top:.15rem; }
+    .metric-card {min-height:115px;}
+    .dashboard-panel,.assistant-panel,.feature-card,.idea-card,.news-card {padding:16px;}
+    .feature-card,.idea-card,.news-card {min-height:auto;}
+}
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important;} }
+</style>
+""", unsafe_allow_html=True)
+
+
 # ============================================================
 # 0. АВТОРИЗАЦИЯ
 # ============================================================
@@ -105,13 +269,6 @@ if not is_authenticated():
 # Загрузка данных пользователя из Supabase (один раз за сессию).
 # Вызывается до чтения языка и страницы, чтобы они восстановились.
 load_user_data()
-
-
-st.sidebar.write(f"Аккаунт: {st.session_state.get('user_email', '')}")
-
-if st.sidebar.button("Выйти", key="btn_logout"):
-    logout_user()
-    st.rerun()
 
 
 LANGS = {
@@ -1178,114 +1335,6 @@ ARCHITECTURE_IDEAS = [
 # 6. DESIGN SYSTEM
 # ============================================================
 
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
-:root {
-    --bg: #F7F8FC;
-    --sidebar: #FFFFFF;
-    --panel: #FFFFFF;
-    --panel-hover: #F2F0FF;
-    --border: #E5E7F0;
-    --text: #202338;
-    --muted: #687086;
-    --accent: #8067E8;
-    --accent-strong: #694ED6;
-    --accent-soft: #F0EDFF;
-    --success: #159B68;
-    --warning: #B7791F;
-    --danger: #D9485F;
-}
-
-html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
-.stApp {
-    background: radial-gradient(circle at 85% 5%, rgba(128, 103, 232, 0.09), transparent 28%), var(--bg);
-    color: var(--text);
-}
-header[data-testid="stHeader"] { background: rgba(247, 248, 252, 0.92); }
-[data-testid="stAppViewContainer"] { background: transparent; }
-section[data-testid="stSidebar"] { background: var(--sidebar); border-right: 1px solid var(--border); }
-section[data-testid="stSidebar"] * { color: var(--text); }
-.block-container { max-width: 1500px; padding-top: 2rem; padding-bottom: 4rem; }
-h1, h2, h3, h4 { color: #25263A !important; letter-spacing: -0.5px; }
-p, label, .stCaption, [data-testid="stMarkdownContainer"] p { color: var(--muted); }
-a { color: #7258D6 !important; }
-a:hover { color: #543BB8 !important; }
-hr { border-color: var(--border); }
-[data-testid="stMetric"] {
-    background: linear-gradient(145deg, #FFFFFF, #F8F7FF);
-    border: 1px solid var(--border); border-radius: 17px; padding: 19px 21px;
-    box-shadow: 0 3px 14px rgba(35, 31, 72, 0.035);
-    transition: transform 0.2s ease, border-color 0.2s ease;
-}
-[data-testid="stMetric"]:hover { transform: translateY(-3px); border-color: #B9AAFA; }
-[data-testid="stMetricLabel"] { color: #687086 !important; }
-[data-testid="stMetricValue"] { color: #7258D6 !important; font-weight: 800; }
-.stButton button, .stDownloadButton button {
-    background: linear-gradient(135deg, #8067E8, #694ED6); color: #FFFFFF !important;
-    border: 1px solid #8067E8; border-radius: 11px; min-height: 42px; font-weight: 650;
-    transition: all 0.2s ease;
-}
-.stButton button:hover, .stDownloadButton button:hover {
-    background: linear-gradient(135deg, #927FF0, #745BE0); border-color: #A99AF4; transform: translateY(-2px);
-}
-.stButton button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible {
-    outline: 3px solid #B8ACFF !important; outline-offset: 3px;
-}
-.stButton button[kind="secondary"] { background: #F4F2FF; color: #5944B5 !important; border: 1px solid #DED8FA; }
-.stButton button[kind="secondary"]:hover { background: #EBE7FF; border-color: #B9AAFA; }
-input, textarea { color: #25263A !important; }
-[data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div {
-    background: #FFFFFF !important; border-color: #D9DCE8 !important; border-radius: 10px !important;
-}
-[data-baseweb="select"] * { color: #25263A !important; }
-[data-testid="stFileUploader"] { background: #FFFFFF; border: 1px dashed #B9B0E8; border-radius: 14px; padding: 12px; }
-[data-testid="stExpander"] { background: #FFFFFF; border: 1px solid var(--border); border-radius: 13px; }
-[data-testid="stChatMessage"] { background: #FFFFFF; border: 1px solid var(--border); border-radius: 14px; }
-[data-testid="stProgressBar"] > div > div { background: linear-gradient(90deg, #7661E9, #B39CFF); }
-.hero {
-    position: relative; overflow: hidden;
-    background: radial-gradient(circle at 88% 15%, rgba(151, 126, 255, 0.16), transparent 28%),
-        linear-gradient(120deg, #F0EDFF, #FFFFFF 65%, #F5F1FF);
-    border: 1px solid #DED8FA; border-radius: 24px; padding: 38px; margin-bottom: 26px;
-    animation: fadeIn 0.6s ease both;
-}
-.hero-label { display: inline-block; color: #654CC5; background: #EAE5FF; border: 1px solid #D6CCFF; padding: 7px 12px; border-radius: 30px; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; margin-bottom: 18px; }
-.hero h1 { font-size: clamp(28px, 4vw, 43px); font-weight: 800; line-height: 1.15; margin: 0 0 12px 0; color: #25263A !important; }
-.hero p { font-size: 16px; max-width: 680px; line-height: 1.7; color: #626A80; }
-.hero-small { color: #7258D6 !important; font-size: 12px !important; font-weight: 700; letter-spacing: 2px; margin-top: 22px; }
-.section-eyebrow { color: #7258D6; font-size: 11px; font-weight: 800; letter-spacing: 1.7px; margin-bottom: 7px; }
-.section-description { color: var(--muted); font-size: 14px; margin-top: -8px; margin-bottom: 20px; }
-.tool-card { background: linear-gradient(145deg, #FFFFFF, #F8F7FF); border: 1px solid var(--border); border-radius: 17px; padding: 22px; min-height: 135px; margin-bottom: 12px; transition: all 0.22s ease; box-shadow: 0 3px 14px rgba(35, 31, 72, 0.025); }
-.tool-card:hover { transform: translateY(-4px); border-color: #B9AAFA; background: var(--panel-hover); }
-.tool-icon { font-size: 25px; margin-bottom: 14px; }
-.tool-title { color: #292A40; font-size: 16px; font-weight: 750; }
-.news-card { background: linear-gradient(145deg, #FFFFFF, #F8F7FF); border: 1px solid var(--border); border-radius: 17px; padding: 20px; min-height: 220px; margin-bottom: 13px; transition: all 0.2s ease; }
-.news-card:hover { border-color: #B9AAFA; transform: translateY(-3px); }
-.news-meta { color: #8067D9; font-size: 11px; font-weight: 750; letter-spacing: 0.7px; margin-bottom: 12px; }
-.news-title { color: #292A40; font-size: 17px; font-weight: 750; line-height: 1.45; margin-bottom: 10px; }
-.news-description { color: #687086; font-size: 13px; line-height: 1.65; margin-bottom: 15px; }
-.news-source { color: #8067D9; font-size: 11px; font-weight: 700; }
-.feature-card { background: radial-gradient(circle at 90% 0%, rgba(153, 129, 255, 0.12), transparent 40%), linear-gradient(145deg, #F3F0FF, #FFFFFF); border: 1px solid #E0DAFA; border-radius: 19px; padding: 23px; min-height: 280px; }
-.feature-tag { display: inline-block; color: #654CC5; background: #ECE8FF; border: 1px solid #DED6FF; border-radius: 30px; padding: 6px 10px; font-size: 10px; font-weight: 800; letter-spacing: 1px; margin-bottom: 15px; }
-.feature-card h3 { font-size: 22px; margin-bottom: 10px; }
-.feature-card p { font-size: 13px; line-height: 1.7; }
-.idea-card { background: linear-gradient(130deg, #F0EDFF, #FFFFFF); border: 1px solid #DED8FA; border-radius: 19px; padding: 24px; min-height: 210px; }
-.idea-label { color: #7258D6; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; margin-bottom: 12px; }
-.idea-card h3 { font-size: 20px; margin-bottom: 12px; }
-.idea-card p { color: #626A80; font-size: 14px; line-height: 1.7; }
-.info-panel { background: #FFFFFF; border: 1px solid var(--border); border-left: 3px solid #927BFF; border-radius: 12px; padding: 17px 19px; margin: 12px 0; }
-.info-panel p { margin: 0; line-height: 1.65; }
-.sidebar-brand { background: linear-gradient(135deg, #F0EDFF, #FFFFFF); border: 1px solid #DED8FA; border-radius: 15px; padding: 17px; margin-bottom: 15px; }
-.sidebar-brand h2 { margin: 0; font-size: 21px; color: #292A40 !important; }
-.sidebar-brand p { color: #7258D6; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; margin: 7px 0 0 0; }
-.status-dot { color: #159B68; }
-@keyframes fadeIn { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
-@media (max-width: 800px) { .block-container { padding: 1rem; } .hero { padding: 24px; } .news-card { min-height: auto; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
-</style>
-""", unsafe_allow_html=True)
 
 
 # ============================================================
@@ -1307,16 +1356,23 @@ with st.sidebar:
     st.markdown(
         """
         <div class="sidebar-brand">
-            <h2>📐 PLANWISE AI</h2>
-            <p>ARCHITECTURE WORKSPACE</p>
+            <div class="brand-mark" aria-hidden="true">◇</div>
+            <div>
+                <h2>PLANWISE AI</h2>
+                <p>Architecture workspace</p>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
+    nav_icons = {
+        "dashboard": "⌂", "projects": "▤", "analysis": "◫", "assistant": "✧",
+        "budget": "₸", "scale": "↔", "analytics": "▥", "settings": "⚙",
+    }
     for key, title in PAGES.items():
         if st.button(
-            title,
+            f"{nav_icons[key]}   {title}",
             key=f"nav_{key}",
             use_container_width=True,
             type=(
@@ -1343,8 +1399,16 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    st.caption("PLANWISE AI • ARCHITECTURE TECHNOLOGY")
-    st.caption("Version 3.0")
+    account_email = str(st.session_state.get("user_email", ""))
+    account_initial = (account_email.strip()[:1] or "P").upper()
+    st.markdown(
+        f'<div class="account-panel"><span class="account-avatar">{html.escape(account_initial)}</span>'
+        f'<span class="account-email">{html.escape(account_email)}</span></div>',
+        unsafe_allow_html=True,
+    )
+    if st.button({"ru": "Выйти", "kk": "Шығу", "en": "Sign out"}[lang], key="btn_logout", use_container_width=True):
+        logout_user()
+        st.rerun()
 
 
 page = st.session_state.page
@@ -1696,47 +1760,111 @@ UI_TRANSLATIONS["en"].update({
 
 if page == "dashboard":
 
-    st.markdown(
-        f"""
-        <div class="hero">
-            <div class="hero-label">{dt["digest"]}</div>
-            <h1>{html.escape(tr["welcome"])}</h1>
-            <p>{html.escape(tr["subtitle"])}</p>
-            <p class="hero-small">
-                PLANWISE AI / ARCHITECTURE TECHNOLOGY
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    dashboard_labels = {
+        "ru": {
+            "heading": "Твоя архитектурная студия",
+            "new": "Начать анализ", "project_hint": "Проекты в рабочем пространстве",
+            "review_hint": "Сохранённые проверки чертежей", "arch": "Архитектурное качество",
+            "arch_hint": "Средняя оценка читаемых планировок", "budget_hint": "Планируемый бюджет проектов",
+            "report_object": "Объект", "report_quality": "Архитектура", "report_norm": "Нормы РК",
+            "assistant_title": "AI Architect", "assistant_body": "Обсуди проект, планировку или архитектурную публикацию.",
+            "assistant_open": "Открыть AI Architect", "projects_open": "Открыть проекты",
+        },
+        "kk": {
+            "heading": "Сәулет студияң", "new": "Талдауды бастау",
+            "project_hint": "Жұмыс кеңістігіндегі жобалар", "review_hint": "Сақталған сызба тексерулері",
+            "arch": "Сәулеттік сапа", "arch_hint": "Жоспарлардың орташа бағасы", "budget_hint": "Жобалардың жоспарланған бюджеті",
+            "report_object": "Нысан", "report_quality": "Сәулет", "report_norm": "ҚР нормалары",
+            "assistant_title": "AI Architect", "assistant_body": "Жобаны, жоспарды немесе сәулет жаңалығын талқыла.",
+            "assistant_open": "AI Architect ашу", "projects_open": "Жобаларды ашу",
+        },
+        "en": {
+            "heading": "Your architecture studio", "new": "Analyze drawing",
+            "project_hint": "Projects in your workspace", "review_hint": "Saved drawing reviews",
+            "arch": "Architectural quality", "arch_hint": "Mean score of assessed plans", "budget_hint": "Planned project budget",
+            "report_object": "Project", "report_quality": "Design", "report_norm": "KZ codes",
+            "assistant_title": "AI Architect", "assistant_body": "Discuss a project, floor plan or architecture publication.",
+            "assistant_open": "Open AI Architect", "projects_open": "Open projects",
+        },
+    }[lang]
 
-    # Main metrics
+    heading_col, action_col = st.columns([4, 1.3])
+    with heading_col:
+        st.markdown(
+            f'<div class="page-intro"><h1>{html.escape(dashboard_labels["heading"])}</h1>'
+            f'<p>{html.escape(tr["subtitle"])}</p></div>',
+            unsafe_allow_html=True,
+        )
+    with action_col:
+        if st.button("＋ " + dashboard_labels["new"], key="dashboard_analyze", type="primary", use_container_width=True):
+            st.session_state.page = "analysis"
+            save_state(page="analysis")
+            st.rerun()
 
-    c1, c2, c3 = st.columns(3)
+    assessed = [
+        r.get("architecture_score") for r in st.session_state.reports
+        if isinstance(r.get("architecture_score"), (int, float))
+        and not isinstance(r.get("architecture_score"), bool)
+        and 0 <= r["architecture_score"] <= 100
+    ]
+    mean_score = round(sum(assessed) / len(assessed)) if assessed else None
+    cards = [
+        ("▤", "", tr["projects_count"], str(len(st.session_state.projects)), dashboard_labels["project_hint"]),
+        ("◫", "mint", tr["analyses"], str(len(st.session_state.reports)), dashboard_labels["review_hint"]),
+        ("✧", "blue", dashboard_labels["arch"], score_label(mean_score) if mean_score is not None else "—", dashboard_labels["arch_hint"]),
+        ("₸", "peach", tr["budget_total"], format_money(st.session_state.total_budget), dashboard_labels["budget_hint"]),
+    ]
+    for col, (symbol, color, label, value, hint) in zip(st.columns(4), cards):
+        with col:
+            st.markdown(
+                f'<div class="metric-card"><div class="metric-top"><span class="metric-icon {color}">{symbol}</span>'
+                f'{html.escape(label)}</div><div class="metric-value">{html.escape(value)}</div>'
+                f'<div class="metric-foot">{html.escape(hint)}</div></div>',
+                unsafe_allow_html=True,
+            )
 
-    c1.metric(
-        tr["projects_count"],
-        len(st.session_state.projects),
-    )
-
-    c2.metric(
-        tr["analyses"],
-        len(st.session_state.reports),
-    )
-
-    c3.metric(
-        tr["budget_total"],
-        format_money(st.session_state.total_budget),
-    )
-
-    st.divider()
+    report_col, ai_col = st.columns([1.9, 1.0], gap="medium")
+    with report_col:
+        recent = list(reversed(st.session_state.reports[-5:]))
+        rows = []
+        for report in recent:
+            obj = html.escape(str(report.get("building_type") or "—"))
+            quality = report.get("architecture_score")
+            norm = get_report_score(report)
+            quality_text = html.escape(score_label(quality) if quality is not None else "—")
+            norm_text = html.escape(score_label(norm) if norm is not None else "—")
+            rows.append(
+                f'<tr><td class="report-label">{obj}</td>'
+                f'<td><span class="report-chip {"" if quality is not None else "pending"}">{quality_text}</span></td>'
+                f'<td><span class="report-chip {"" if norm is not None else "pending"}">{norm_text}</span></td></tr>'
+            )
+        body = (
+            '<div class="table-wrap"><table class="report-table"><thead><tr>'
+            + "".join(f"<th>{html.escape(dashboard_labels[k])}</th>" for k in ("report_object", "report_quality", "report_norm"))
+            + '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>'
+            if rows else f'<p>{html.escape(dt["no_reports"])}</p>'
+        )
+        st.markdown(
+            f'<section class="dashboard-panel"><h3>{html.escape(dt["recent_reports"])}</h3>{body}</section>',
+            unsafe_allow_html=True,
+        )
+        if st.button(dashboard_labels["projects_open"], key="dashboard_projects", use_container_width=True):
+            st.session_state.page = "projects"
+            save_state(page="projects")
+            st.rerun()
+    with ai_col:
+        st.markdown(
+            f'<section class="assistant-panel"><span class="assistant-badge">✧</span>'
+            f'<h3>{html.escape(dashboard_labels["assistant_title"])}</h3>'
+            f'<p>{html.escape(dashboard_labels["assistant_body"])}</p></section>',
+            unsafe_allow_html=True,
+        )
+        if st.button(dashboard_labels["assistant_open"], key="dashboard_ai", type="primary", use_container_width=True):
+            st.session_state.page = "assistant"
+            save_state(page="assistant")
+            st.rerun()
 
     # Main tools
-
-    st.markdown(
-        f'<div class="section-eyebrow">{dt["architecture_world"]}</div>',
-        unsafe_allow_html=True,
-    )
 
     st.subheader(tr["tools"])
     st.caption(dt["tools_desc"])
@@ -1845,12 +1973,8 @@ if page == "dashboard":
 
     # Architecture news
 
-    st.markdown(
-        f'<div class="section-eyebrow">ARCHITECTURE NEWS</div>',
-        unsafe_allow_html=True,
-    )
-
-    st.subheader(dt["latest_desc"])
+    st.subheader(dt["latest"])
+    st.caption(dt["latest_desc"])
     st.caption(dt["original_language"])
 
     filter_col1, filter_col2, filter_col3 = st.columns([1, 1, 0.8])
@@ -1952,11 +2076,6 @@ if page == "dashboard":
 
     # Buildings library
 
-    st.markdown(
-        f'<div class="section-eyebrow">ARCHITECTURE LIBRARY</div>',
-        unsafe_allow_html=True,
-    )
-
     st.subheader(dt["explore"])
 
     building_cols = st.columns(3)
@@ -1983,20 +2102,6 @@ if page == "dashboard":
                 )
 
     st.divider()
-
-    # Recent reports
-
-    st.subheader(dt["recent_reports"])
-
-    if st.session_state.reports:
-        for report in reversed(st.session_state.reports[-3:]):
-            st.write(
-                f'📐 {report.get("building_type", "Объект")} · '
-                f'Архитектура: {score_label(report.get("architecture_score"))} · '
-                f'Нормы РК: {score_label(get_report_score(report))}'
-            )
-    else:
-        st.info(dt["no_reports"])
 
     if not st.session_state.projects:
         st.info(dt["no_projects"])
