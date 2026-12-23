@@ -1,6 +1,8 @@
 
 import json
 import re
+import time
+import random
 from io import BytesIO
 
 from PIL import Image, ImageOps
@@ -9,6 +11,9 @@ from google.genai import types
 
 
 MODEL_NAME = "gemini-3.5-flash-lite"
+
+MAX_ATTEMPTS = 4
+RETRY_DELAYS = [2, 4, 8]
 
 NORM_CATALOG_URL = (
     "https://new-shop.ksm.kz/egfntd/ntdgo/kds/"
@@ -194,6 +199,7 @@ warning — невозможно подтвердить соответствие
 
 
 def get_client(api_key: str):
+
     if not isinstance(api_key, str) or not api_key.strip():
         raise ValueError(
             "Не найден GEMINI_API_KEY. Добавь API-ключ "
@@ -213,8 +219,11 @@ def get_client(api_key: str):
 
 
 def prepare_image(image_bytes: bytes):
+
     image = Image.open(BytesIO(image_bytes))
+
     image = ImageOps.exif_transpose(image)
+
     image = image.convert("RGB")
 
     image.thumbnail((2048, 2048))
@@ -233,7 +242,84 @@ def prepare_image(image_bytes: bytes):
     return Image.open(output).copy()
 
 
+def generate_with_retry(client, image, user_prompt):
+
+    config = types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPT,
+        response_mime_type="application/json",
+        temperature=0.1,
+    )
+
+    last_error = None
+
+    for attempt in range(MAX_ATTEMPTS):
+
+        try:
+
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=[
+                    image,
+                    user_prompt,
+                ],
+                config=config,
+            )
+
+            if not response.text:
+                raise ValueError(
+                    "Gemini вернул пустой ответ."
+                )
+
+            return response
+
+        except Exception as error:
+
+            last_error = error
+
+            error_text = str(error).lower()
+
+            temporary_errors = [
+                "503",
+                "unavailable",
+                "high demand",
+                "429",
+                "resource_exhausted",
+                "500",
+                "internal server error",
+                "internal",
+                "timeout",
+                "timed out",
+                "temporarily",
+                "connection reset",
+                "connection error",
+            ]
+
+            is_temporary = any(
+                item in error_text
+                for item in temporary_errors
+            )
+
+            if not is_temporary:
+                raise
+
+            if attempt == MAX_ATTEMPTS - 1:
+                break
+
+            delay = RETRY_DELAYS[attempt]
+
+            delay += random.uniform(0, 1)
+
+            time.sleep(delay)
+
+    raise RuntimeError(
+        "Gemini временно недоступен после "
+        f"{MAX_ATTEMPTS} попыток. "
+        f"Последняя ошибка: {last_error}"
+    )
+
+
 def get_building_norms(building_type: str):
+
     value = str(building_type).lower()
 
     if any(x in value for x in [
@@ -242,6 +328,7 @@ def get_building_norms(building_type: str):
         "коттедж",
         "индивидуальный",
     ]):
+
         keys = ["residential_single"]
 
     elif any(x in value for x in [
@@ -254,6 +341,7 @@ def get_building_norms(building_type: str):
         "магазин",
         "кафе",
     ]):
+
         keys = ["public"]
 
     elif any(x in value for x in [
@@ -261,9 +349,11 @@ def get_building_norms(building_type: str):
         "жилой комплекс",
         "квартирный дом",
     ]):
+
         keys = []
 
     else:
+
         keys = []
 
     keys += [
@@ -281,6 +371,7 @@ def get_building_norms(building_type: str):
 
 
 def extract_json(text: str):
+
     if not text:
         raise ValueError("ИИ вернул пустой ответ.")
 
@@ -288,6 +379,7 @@ def extract_json(text: str):
 
     try:
         return json.loads(text)
+
     except json.JSONDecodeError:
         pass
 
@@ -304,10 +396,13 @@ def extract_json(text: str):
 
 
 def calculate_score(checks):
+
     confirmed = []
 
     for item in checks:
+
         status = item.get("status")
+
         confidence = item.get("confidence")
 
         evidence = str(
@@ -322,11 +417,9 @@ def calculate_score(checks):
             item.get("norm", "")
         ).strip()
 
-        # Нужны доказательства на чертеже.
         if len(evidence) < 15:
             continue
 
-        # Нужен конкретный нормативный пункт.
         if not clause:
             continue
 
@@ -337,11 +430,9 @@ def calculate_score(checks):
         ):
             continue
 
-        # Документ должен быть указан.
         if not norm:
             continue
 
-        # Только высокая уверенность.
         if confidence != "high":
             continue
 
@@ -349,6 +440,7 @@ def calculate_score(checks):
             confirmed.append(item)
 
     if not confirmed:
+
         return None, (
             "Оценка не рассчитана. "
             "Нет достаточного количества подтверждённых "
@@ -380,7 +472,9 @@ def calculate_score(checks):
 
 
 def normalize_report(data):
+
     if not isinstance(data, dict):
+
         raise ValueError(
             "Некорректный формат ответа ИИ."
         )
@@ -399,6 +493,7 @@ def normalize_report(data):
     normalized = []
 
     for item in checks:
+
         if not isinstance(item, dict):
             continue
 
@@ -431,51 +526,55 @@ def normalize_report(data):
             item.get("evidence", "")
         ).strip()
 
-        # Без конкретного пункта соответствие
-        # не подтверждается.
         if (
             not clause
             or clause.lower() == "точный пункт требует сверки"
         ):
             status = "warning"
 
-        # Без доказательства нельзя подтвердить ok.
         if status == "ok" and len(evidence) < 15:
             status = "warning"
 
-        # Средняя или низкая уверенность
-        # не подтверждает соответствие.
         if status == "ok" and confidence != "high":
             status = "warning"
 
         normalized.append({
+
             "norm": str(
                 item.get(
                     "norm",
                     "Нормативный документ",
                 )
             ),
+
             "clause": clause,
+
             "category": str(
                 item.get(
                     "category",
                     "Общая проверка",
                 )
             ),
+
             "zone": str(
                 item.get(
                     "zone",
                     "Не определено",
                 )
             ),
+
             "status": status,
+
             "comment": str(
                 item.get("comment", "")
             ),
+
             "evidence": evidence,
+
             "fix": str(
                 item.get("fix", "")
             ),
+
             "confidence": confidence,
         })
 
@@ -500,23 +599,31 @@ def normalize_report(data):
         missing_data = []
 
     return {
+
         "building_type": str(
             data.get(
                 "building_type",
                 "Не определено",
             )
         ),
+
         "summary": str(
             data.get(
                 "summary",
                 "Анализ завершён.",
             )
         ),
+
         "score": score,
+
         "score_note": score_note,
+
         "checks": normalized,
+
         "not_assessed": not_assessed,
+
         "missing_data": missing_data,
+
         "norm_catalog": NORM_CATALOG_URL,
     }
 
@@ -528,6 +635,7 @@ def analyze_drawing_bytes(
 ) -> dict:
 
     try:
+
         client = get_client(api_key)
 
         image = prepare_image(image_bytes)
@@ -564,17 +672,10 @@ def analyze_drawing_bytes(
 Верни JSON по заданной схеме.
 """
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=[
-                image,
-                user_prompt,
-            ],
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                response_mime_type="application/json",
-                temperature=0.1,
-            ),
+        response = generate_with_retry(
+            client,
+            image,
+            user_prompt,
         )
 
         data = extract_json(response.text)
@@ -582,7 +683,9 @@ def analyze_drawing_bytes(
         return normalize_report(data)
 
     except Exception as error:
+
         error_text = str(error)
+
         lowered = error_text.lower()
 
         if (
@@ -591,6 +694,7 @@ def analyze_drawing_bytes(
             or "unauthenticated" in lowered
             or "401" in lowered
         ):
+
             error_text = (
                 "Gemini не принимает GEMINI_API_KEY. "
                 "Проверь, что используется API key из Google AI Studio, "
@@ -600,20 +704,56 @@ def analyze_drawing_bytes(
                 f"Ответ Google: {error_text}"
             )
 
+        elif (
+            "503" in lowered
+            or "unavailable" in lowered
+            or "high demand" in lowered
+        ):
+
+            error_text = (
+                "Сервис Gemini сейчас перегружен. "
+                "PLANWISE AI автоматически повторил запрос, "
+                "но сервер не восстановил соединение. "
+                "Подожди немного и запусти анализ ещё раз. "
+                f"Подробности: {error_text}"
+            )
+
+        elif (
+            "429" in lowered
+            or "resource_exhausted" in lowered
+        ):
+
+            error_text = (
+                "Превышен лимит запросов Gemini API. "
+                "Проверь квоту и ограничения своего проекта "
+                "в Google AI Studio. "
+                f"Подробности: {error_text}"
+            )
+
         return {
+
             "error": f"Ошибка анализа: {error_text}",
+
             "summary": "",
+
             "building_type": "Не определено",
+
             "score": None,
+
             "score_note": "Оценка не рассчитана.",
+
             "checks": [],
+
             "not_assessed": [],
+
             "missing_data": [],
+
             "norm_catalog": NORM_CATALOG_URL,
         }
 
 
 def format_report_text(report):
+
     if "error" in report:
         return report["error"]
 
@@ -621,60 +761,93 @@ def format_report_text(report):
 
     if score is None:
         score_text = "Не рассчитана"
+
     else:
         score_text = f"{score}/100"
 
     lines = [
+
         "PLANWISE AI — Анализ чертежа",
+
         "",
+
         f"Тип здания: {report.get('building_type')}",
+
         f"Оценка: {score_text}",
+
         report.get("score_note", ""),
+
         "",
+
         report.get("summary", ""),
     ]
 
     for item in report.get("checks", []):
+
         lines.extend([
+
             "",
+
             f"[{item['status'].upper()}] {item['norm']}",
+
             f"Пункт: {item['clause']}",
+
             f"Категория: {item['category']}",
+
             f"Зона: {item['zone']}",
+
             f"Замечание: {item['comment']}",
+
             f"Доказательство: {item['evidence']}",
+
             f"Рекомендация: {item['fix']}",
         ])
 
     if report.get("not_assessed"):
+
         lines.extend([
+
             "",
+
             "НЕ ПРОВЕРЕНО:",
         ])
 
         for item in report["not_assessed"]:
+
             if isinstance(item, dict):
+
                 lines.append(
                     f"- {item.get('category', '')}: "
                     f"{item.get('reason', '')}"
                 )
+
             else:
+
                 lines.append(f"- {item}")
 
     if report.get("missing_data"):
+
         lines.extend([
+
             "",
+
             "НЕДОСТАЮЩИЕ ДАННЫЕ:",
         ])
 
         for item in report["missing_data"]:
+
             lines.append(f"- {item}")
 
     lines.extend([
+
         "",
+
         "Каталог нормативных документов РК:",
+
         NORM_CATALOG_URL,
+
         "",
+
         "Результат является предварительным анализом, "
         "а не официальной экспертизой.",
     ])
