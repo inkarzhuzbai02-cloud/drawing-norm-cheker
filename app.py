@@ -28,8 +28,8 @@ from db import (
     clear_chat,
     save_state,
 )
-from analyzer import analyze_drawing_bytes
-from chat_bot import ask_model, get_api_key as get_groq_key
+from analyzer import analyze_drawing_bytes, calculate_score
+from chat_bot import ask_model, get_api_key as get_gemini_key
 
 
 # ============================================================
@@ -694,6 +694,7 @@ def parse_rss_feed(feed):
         articles.append({
             "title": clean_html(title),
             "description": clean_html(description)[:450],
+            "analysis_excerpt": clean_html(description)[:6000],
             "url": link,
             "image": image_url,
             "source": feed["name"],
@@ -1363,54 +1364,19 @@ def section_title(title, description=None):
         )
 
 
-def parse_score(value):
-    """Достаёт число из 65, 65.0, '65', '65/100', '65 балла'."""
-    if isinstance(value, bool):
-        return None
-
-    if isinstance(value, (int, float)):
-        return float(value)
-
-    if isinstance(value, str):
-        match = re.search(r"\d+(?:[.,]\d+)?", value)
-
-        if match:
-            return float(match.group().replace(",", "."))
-
-    return None
-
-
-def calculate_score_from_checks(checks):
-    """Балл = среднее по пунктам: ok = 1, warning = 0.5, error = 0.
-    Пункты без статуса и «не удалось проверить» не учитываются."""
-    weights = {"ok": 1.0, "warning": 0.5, "error": 0.0}
-
-    values = [
-        weights[item.get("status")]
-        for item in checks
-        if isinstance(item, dict) and item.get("status") in weights
-    ]
-
-    if not values:
-        return None
-
-    return round(sum(values) / len(values) * 100)
-
-
 def get_report_score(report):
-    """Итоговый балл 0–100. Если есть проверки, считаем по ним,
-    иначе берём score из ответа ИИ."""
+    """Не превращаем warning в баллы, в том числе в старых отчётах."""
     checks = report.get("checks") or []
+    score, _, _, _, _ = calculate_score(
+        [item for item in checks if isinstance(item, dict)]
+    )
+    return score
 
-    score = calculate_score_from_checks(checks)
 
+def score_label(score):
     if score is None:
-        score = parse_score(report.get("score"))
-
-    if score is None:
-        return 0
-
-    return max(0, min(100, round(score)))
+        return {"ru": "Не рассчитана", "kk": "Есептелмеді", "en": "Not calculated"}[lang]
+    return f"{score:.0f}/100"
 
 
 def show_report(report):
@@ -1424,13 +1390,17 @@ def show_report(report):
 
     st.metric(
         "Предварительное соответствие",
-        f"{score:.0f}/100",
+        score_label(score),
     )
 
-    st.progress(score / 100)
+    if score is not None:
+        st.progress(score / 100)
 
     st.info(report.get("summary", ""))
-    st.caption(report.get("score_note", ""))
+    _, score_note, _, _, _ = calculate_score(
+        [item for item in report.get("checks", []) if isinstance(item, dict)]
+    )
+    st.caption(score_note)
 
     for item in report.get("checks", []):
         status = item.get("status", "warning")
@@ -1482,24 +1452,64 @@ def format_money(value):
     return f"{value:,.0f} ₸".replace(",", " ")
 
 
+def queue_chat_prompt(prompt):
+    """Один путь отправки для кнопки новости и ручного ввода."""
+    if st.session_state.get("pending_chat"):
+        return False
+    st.session_state.pending_chat = {
+        "prompt": prompt,
+        "user_saved": False,
+        "answer": None,
+        "attempted": False,
+    }
+    return True
+
+
+def process_pending_chat():
+    """Обрабатываем запрос один раз; при сбое допускаем явный повтор."""
+    pending = st.session_state.get("pending_chat")
+    if not pending or pending["attempted"]:
+        return False
+    pending["attempted"] = True
+
+    if not pending["user_saved"]:
+        message = {"role": "user", "content": pending["prompt"]}
+        save_chat_message(message)
+        st.session_state.chat.append(message)
+        pending["user_saved"] = True
+
+    if pending["answer"] is None:
+        key = get_gemini_key()
+        if not key:
+            raise ValueError("Не найден GEMINI_API_KEY.")
+        pending["answer"] = ask_model(st.session_state.chat[-20:], key)
+
+    message = {"role": "assistant", "content": pending["answer"]}
+    save_chat_message(message)
+    st.session_state.chat.append(message)
+    st.session_state.pop("pending_chat", None)
+    return True
+
+
 def add_news_to_chat(article):
+    language = {"ru": "русском", "kk": "казахском", "en": "английском"}[lang]
+    excerpt = article.get("analysis_excerpt") or article.get("description") or ""
     prompt = (
         "Разбери эту архитектурную публикацию. "
         "Объясни архитектурную концепцию, конструктивные решения, "
-        "материалы, планировочные особенности и идеи, которые "
-        "студент архитектуры сможет применить в учебном проекте.\n\n"
+        "материалы, планировочные особенности и идеи для учебного проекта. "
+        f"Ответь на {language} языке. Разделяй факты из RSS и предположения. "
+        "Если описание не раскрывает детали, прямо укажи это; "
+        "не утверждай, что прочитал полный текст по ссылке.\n\n"
         f"Название: {article['title']}\n"
         f"Источник: {article['source']}\n"
-        f"Ссылка: {article['url']}"
+        f"Ссылка: {article['url']}\n"
+        f"Доступное описание RSS: {excerpt or 'Нет описания'}"
     )
 
-    message = {
-        "role": "user",
-        "content": prompt,
-    }
-
-    st.session_state.chat.append(message)
-    save_chat_message(message)
+    if not queue_chat_prompt(prompt):
+        st.warning("Сначала заверши или отмени предыдущий запрос в AI Architect.")
+        return
 
     st.session_state.page = "assistant"
     save_state(page="assistant")
@@ -1912,7 +1922,7 @@ if page == "dashboard":
         for report in reversed(st.session_state.reports[-3:]):
             st.write(
                 f'📐 {report.get("building_type", "Объект")} · '
-                f'{get_report_score(report):.0f}/100'
+                f'{score_label(get_report_score(report))}'
             )
     else:
         st.info(dt["no_reports"])
@@ -2034,12 +2044,17 @@ elif page == "analysis":
             use_container_width=True,
         )
 
+    building_options = {
+        "Одноквартирный жилой дом": "single_family",
+        "Многоквартирный жилой дом": "multi_family",
+        "Общественное здание": "public",
+        "Выставочный павильон": "public",
+        "Школа": "school",
+        "Офис": "office",
+        "Другое": "unknown",
+    }
     building_type = st.selectbox(
-        tr["building"],
-        [tx(x) for x in [
-            "Одноквартирный жилой дом", "Многоквартирный жилой дом",
-            "Общественное здание", "Выставочный павильон", "Школа", "Офис", "Другое",
-        ]],
+        tr["building"], list(building_options), format_func=tx,
     )
 
     city = st.selectbox(
@@ -2092,6 +2107,8 @@ elif page == "analysis":
                             uploaded.getvalue(),
                             api_key=key,
                             notes=full_notes,
+                            city=city,
+                            building_type=building_options[building_type],
                         )
 
                     if not isinstance(report, dict):
@@ -2100,7 +2117,6 @@ elif page == "analysis":
                         }
 
                     if "error" not in report:
-                        report["score"] = get_report_score(report)
                         report["building_type"] = building_type
                         report["city"] = city
                         st.session_state.reports.append(report)
@@ -2119,7 +2135,6 @@ elif page == "analysis":
 elif page == "assistant":
 
     st.title("AI Архитектор")
-
     st.caption(
         "Твой персональный помощник по архитектуре, "
         "проектированию и строительству."
@@ -2129,60 +2144,60 @@ elif page == "assistant":
         st.session_state.chat = []
 
     col1, col2 = st.columns([4, 1])
-
     with col2:
-        if st.button("Очистить чат", use_container_width=True):
-            st.session_state.chat = []
+        if st.button(tr["clear"], use_container_width=True):
             clear_chat()
+            st.session_state.chat = []
+            st.session_state.pop("pending_chat", None)
             st.rerun()
 
-    # Вывод истории переписки
     for message in st.session_state.chat:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
 
-    # Поле ввода
-    user_prompt = st.chat_input(
-        "Напиши вопрос ИИ-архитектору..."
-    )
+    pending = st.session_state.get("pending_chat")
+    user_prompt = st.chat_input(tr["ask"], disabled=bool(pending))
+    if user_prompt and queue_chat_prompt(user_prompt):
+        st.rerun()
 
-    if user_prompt:
+    if pending and pending["attempted"]:
+        if pending.get("error_kind") == "missing_key":
+            st.error(tx("Не найден GEMINI_API_KEY."))
+        else:
+            st.error({
+                "ru": "Сбой получения или сохранения ответа. Проверь подключение к Gemini и базе данных.",
+                "kk": "Жауапты алу немесе сақтау қатесі. Gemini мен дерекқор байланысын тексер.",
+                "en": "Could not obtain or save the answer. Check Gemini and database connectivity.",
+            }[lang])
+        st.warning({
+            "ru": "Ответ не получен. Повтори запрос или отмени его.",
+            "kk": "Жауап алынбады. Сұрауды қайтала немесе бас тарт.",
+            "en": "No answer received. Retry or cancel the request.",
+        }[lang])
+        retry_col, cancel_col = st.columns(2)
+        with retry_col:
+            if st.button({"ru": "Повторить запрос", "kk": "Қайталау", "en": "Retry"}[lang]):
+                pending["attempted"] = False
+                st.rerun()
+        with cancel_col:
+            if st.button({"ru": "Отменить запрос", "kk": "Бас тарту", "en": "Cancel"}[lang]):
+                st.session_state.pop("pending_chat", None)
+                st.rerun()
 
-        user_message = {
-            "role": "user",
-            "content": user_prompt,
-        }
-
-        st.session_state.chat.append(user_message)
-        save_chat_message(user_message)
-
-        with st.chat_message("user"):
-            st.markdown(user_prompt)
-
-        with st.chat_message("assistant"):
-
-            with st.spinner("ИИ готовит ответ..."):
-
-                try:
-                    key = get_groq_key()
-
-                    answer = ask_model(
-                        st.session_state.chat[-20:],
-                        key,
-                    )
-
-                    st.markdown(answer)
-
-                    assistant_message = {
-                        "role": "assistant",
-                        "content": answer,
-                    }
-
-                    st.session_state.chat.append(assistant_message)
-                    save_chat_message(assistant_message)
-
-                except Exception as e:
-                    st.error(str(e))
+    elif pending:
+        if not pending["user_saved"]:
+            with st.chat_message("user"):
+                st.markdown(pending["prompt"])
+        with st.spinner(tx("AI Architect думает...")):
+            try:
+                process_pending_chat()
+            except Exception as error:
+                pending["error_kind"] = (
+                    "missing_key" if isinstance(error, ValueError)
+                    and str(error) == "Не найден GEMINI_API_KEY." else "request_failed"
+                )
+        # Перерисовываем историю; после ошибки нужен явный повтор.
+        st.rerun()
 
 
 # ============================================================
@@ -2438,20 +2453,24 @@ elif page == "analytics":
         len(st.session_state.reports),
     )
 
-    scores = [get_report_score(r) for r in st.session_state.reports]
-
-    average = sum(scores) / len(scores) if scores else 0
+    scored_reports = [
+        (i, score)
+        for i, report in enumerate(st.session_state.reports, start=1)
+        if (score := get_report_score(report)) is not None
+    ]
+    scores = [score for _, score in scored_reports]
+    average = sum(scores) / len(scores) if scores else None
 
     c3.metric(
         tx("Средняя оценка"),
-        f"{average:.1f}/100",
+        f"{average:.1f}/100" if average is not None else score_label(None),
     )
 
     if scores:
         st.subheader(tx("Результаты проверок"))
 
         chart = pd.DataFrame({
-            tx("Проверка"): list(range(1, len(scores) + 1)),
+            tx("Проверка"): [i for i, _ in scored_reports],
             tx("Соответствие"): scores,
         }).set_index("Проверка")
 
@@ -2521,7 +2540,7 @@ elif page == "settings":
 
     st.write(tx("Версия: 3.0"))
     st.write(tx("AI Drawing Analysis: Gemini"))
-    st.write(tx("AI Architect: Groq"))
+    st.write("AI Architect: Gemini")
     st.write(tx("Architecture News: RSS"))
 
     st.divider()
@@ -2551,18 +2570,10 @@ elif page == "settings":
     st.subheader(tx("AI-сервисы"))
 
     gemini_key_exists = bool(os.getenv("GEMINI_API_KEY"))
-    groq_key_exists = bool(os.getenv("GROQ_API_KEY"))
 
     try:
         gemini_key_exists = gemini_key_exists or bool(
             st.secrets.get("GEMINI_API_KEY")
-        )
-    except Exception:
-        pass
-
-    try:
-        groq_key_exists = groq_key_exists or bool(
-            st.secrets.get("GROQ_API_KEY")
         )
     except Exception:
         pass
@@ -2573,8 +2584,8 @@ elif page == "settings":
     )
 
     st.write(
-        tx("Groq API:"),
-        tx("Подключён") if groq_key_exists else tx("Ключ не найден"),
+        "AI Architect (Gemini):",
+        tx("Подключён") if gemini_key_exists else tx("Ключ не найден"),
     )
 
     st.divider()
