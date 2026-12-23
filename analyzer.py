@@ -13,7 +13,7 @@ from google.genai import types
 
 
 BASE_DIR = Path(__file__).resolve().parent
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 MAX_ATTEMPTS = 4
 RETRY_DELAYS = (2, 4, 8)
 
