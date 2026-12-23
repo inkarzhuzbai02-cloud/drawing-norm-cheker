@@ -3,3 +3,6 @@ google-genai
 pillow
 pandas
 supabase
+fastapi 
+uvicorn[standard]
+python-multipart 
