@@ -1,630 +1,366 @@
-
 import json
+import os
+import random
 import re
 import time
-import random
 from io import BytesIO
+from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageOps
 from google import genai
 from google.genai import types
 
 
-MODEL_NAME = "gemini-3.5-flash-lite"
-
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 MAX_ATTEMPTS = 4
-RETRY_DELAYS = [2, 4, 8]
+RETRY_DELAYS = (2, 4, 8)
 
-NORM_CATALOG_URL = (
-    "https://new-shop.ksm.kz/egfntd/ntdgo/kds/"
-)
+NORM_CATALOG_URL = "https://new-shop.ksm.kz/egfntd/ntdgo/kds/"
 
 
-NORMS = {
-    "residential_single": [
-        {
-            "code": "СН РК 3.02-02-2023",
-            "title": "Проектирование одноквартирных жилых домов",
-            "source": "official_catalog",
-        }
-    ],
-    "public": [
-        {
-            "code": "СН РК 3.02-07-2014",
-            "title": "Общественные здания и сооружения",
-            "source": "official_catalog",
-        }
-    ],
-    "lighting": [
-        {
-            "code": "СН РК 2.04-01-2011",
-            "title": "Естественное и искусственное освещение",
-            "source": "official_catalog",
-        }
-    ],
-    "seismic": [
-        {
-            "code": "СП РК 2.03-30-2017",
-            "title": "Строительство в сейсмических зонах",
-            "source": "catalog_reference",
-        }
-    ],
-    "additional": [
-        {
-            "code": "СН РК 3.06-01-2011",
-            "title": "Доступность зданий и сооружений для МГН",
-            "source": "verify_current_edition",
-        },
-        {
-            "code": "СН РК 2.02-01",
-            "title": "Пожарная безопасность зданий и сооружений",
-            "source": "verify_current_edition",
-        },
-    ],
-}
+def load_json(filename: str) -> dict:
+    path = BASE_DIR / filename
+    with path.open("r", encoding="utf-8") as file:
+        return json.load(file)
+
+
+NORM_DATA = load_json("norm_catalog.json")
+CITY_DATA = load_json("city_profiles.json")
+NORMS = NORM_DATA["documents"]
 
 
 SYSTEM_PROMPT = """
-Ты — AI-архитектор PLANWISE AI.
+Ты — архитектурный AI-ассистент PLANWISE AI для предварительной проверки
+архитектурных чертежей по нормативным документам Республики Казахстан.
 
-Твоя задача — провести предварительный анализ
-архитектурного чертежа.
+ОБЩИЕ ПРАВИЛА
+- Анализируй только то, что действительно видно на загруженном изображении
+  и переданных пользователем данных.
+- Учитывай выбранный тип здания, город и контекст участка.
+- Выбирай нормативы только из переданного каталога и только по области применения.
+- Каталог содержит ссылки и названия документов, но не полный текст всех пунктов.
+  Не выдумывай численные требования, пункты, размеры, климатические нагрузки,
+  снеговые и ветровые районы.
+- Если требование нельзя подтвердить точным пунктом и достоверным доказательством,
+  ставь warning.
+- Не ставь ok только потому, что нарушение не заметно.
+- Не делай конструктивный, сейсмический или геотехнический расчёт по картинке.
+- Не утверждай, что здание безопасно или полностью соответствует нормам.
+- Если часть чертежа не показана, не делай вывод об отсутствии элемента во всём здании.
+- Отделяй видимые факты, предположения и недостающие данные.
+- Для сейсмики, снеговых/ветровых нагрузок, грунтов и климата требуй точные данные участка.
+- Для освещения наличие окна не доказывает выполнение КЕО или инсоляции.
+- Для доступности проверяй только применимость требований к типу объекта и видимые маршруты.
+- Для одноквартирного дома не объявляй требования МГН неприменимыми автоматически:
+  укажи необходимость проверки задания на проектирование и применимых норм.
+- Для общественных объектов отдельно оцени функциональное назначение
+  (школа, детский сад, музей, офис, кафе и т.д.).
 
-Работай внимательно, объективно и профессионально.
+СТАТУСЫ
+ok: конкретное требование известно, видимое доказательство подтверждает соответствие.
+error: конкретное требование известно, видимое доказательство подтверждает противоречие.
+warning: недостаточно данных, нечитаемый размер, не подтверждён пункт или нужен расчёт.
 
-ПРОВЕРЯЙ:
+УВЕРЕННОСТЬ
+high: ясное изображение + однозначное доказательство + конкретный пункт.
+medium: часть данных видна, но требуется подтверждение.
+low: вывод предварительный или данных мало.
 
-1. Архитектурную планировку:
-- функциональные зоны;
-- состав помещений;
-- расположение комнат;
-- коридоры;
-- двери и окна;
-- лестницы;
-- площади и размеры, если они читаются.
-
-2. Пожарную безопасность:
-- расположение выходов;
-- эвакуационные маршруты;
-- препятствия на маршрутах;
-- лестничные клетки;
-- противопожарное разделение, если оно показано.
-
-3. Доступность МГН:
-- входы;
-- пандусы;
-- дверные проёмы;
-- доступные маршруты;
-- санитарные помещения;
-- лифты.
-
-4. Освещение:
-- наличие окон;
-- расположение окон;
-- наличие помещений без видимых окон;
-- возможность естественного освещения.
-
-5. Сейсмические условия:
-- город строительства;
-- наличие исходных инженерных данных;
-- конструктивная схема;
-- необходимость дополнительного расчёта.
-
-6. Полноту проектной информации.
-
-НОРМАТИВНЫЕ ПРАВИЛА:
-
-- Используй только документы, подходящие для типа здания.
-- Не выдумывай номера пунктов.
-- Не выдумывай нормативные размеры.
-- Не утверждай, что документ действует, если его редакция не подтверждена.
-- Если точный пункт неизвестен, напиши:
-  "Точный пункт требует сверки".
-- Если размер на изображении нечитаемый, не делай вывод о нарушении.
-- Если элемент не показан на фрагменте, не утверждай, что его нет во всём здании.
-- Не выдавай предварительную оценку за официальную экспертизу.
-- Не оценивай несущую способность конструкций по одной картинке.
-- Не делай вывод о сейсмической безопасности только по названию города.
-
-СТАТУСЫ ПРОВЕРОК:
-
-ok — соответствие подтверждено конкретным нормативным
-требованием и видимым доказательством на чертеже.
-
-error — обнаружено конкретное противоречие нормативному
-требованию. Укажи доказательство и причину нарушения.
-
-warning — невозможно подтвердить соответствие или
-нарушение из-за недостатка информации.
-
-ОБЯЗАТЕЛЬНЫЕ ОГРАНИЧЕНИЯ:
-
-1. Не ставь ok только потому, что на чертеже
-нет видимого нарушения.
-
-2. Не ставь ok, если не знаешь конкретного требования.
-
-3. Не придумывай номера пунктов СН РК и СП РК.
-
-4. Если точный нормативный пункт неизвестен,
-укажи "Точный пункт требует сверки" и статус warning.
-
-5. Если размер невозможно прочитать, укажи warning.
-
-6. Если элемент не показан на чертеже,
-это не означает, что он отсутствует во всём здании.
-
-7. Не заполняй список проверок ради получения высокой оценки.
-
-8. Не ставь всем проверкам статус ok автоматически.
-
-9. Не заявляй о полном соответствии проекта нормам РК
-без подтверждения каждого применимого требования.
-
-10. Если нормативный документ не содержит в переданных
-данных конкретного требования, не выдавай предположение
-за подтверждённую проверку.
-
-ВЕРНИ ТОЛЬКО JSON:
-
+ВЕРНИ СТРОГО JSON:
 {
-  "building_type": "Тип здания",
-  "summary": "Общее заключение",
+  "building_type": "идентифицированный тип",
+  "building_subtype": "подтип или неизвестно",
+  "summary": "краткое заключение",
   "checks": [
     {
-      "norm": "Название документа",
-      "clause": "Номер пункта или Точный пункт требует сверки",
-      "category": "Категория",
-      "zone": "Участок чертежа",
+      "norm": "код и название документа",
+      "clause": "точный пункт или Точный пункт требует сверки",
+      "category": "планировка/пожарная безопасность/доступность/освещение/климат/сейсмика/инженерия/генплан",
+      "zone": "помещение или зона",
       "status": "warning",
-      "comment": "Замечание",
-      "evidence": "Что видно на чертеже",
-      "fix": "Рекомендация",
+      "comment": "что проверяется и результат",
+      "evidence": "что конкретно видно на изображении",
+      "fix": "что предоставить или исправить",
       "confidence": "low"
     }
   ],
   "not_assessed": [
-    {
-      "category": "Категория",
-      "reason": "Причина"
-    }
+    {"category": "категория", "reason": "почему нельзя проверить"}
   ],
-  "missing_data": [
-    "Недостающие данные"
-  ]
+  "missing_data": ["недостающие исходные данные"]
 }
 
-Не добавляй markdown и текст вне JSON.
+Не добавляй Markdown и текст вне JSON.
 """
 
 
+BUILDING_TYPES = {
+    "unknown": {
+        "label": "Тип здания не выбран",
+        "keywords": [],
+    },
+    "single_family": {
+        "label": "Одноквартирный жилой дом",
+        "keywords": ["частный дом", "индивидуальный жилой", "одноквартир", "коттедж", "single family"],
+    },
+    "multi_family": {
+        "label": "Многоквартирный жилой дом",
+        "keywords": ["многоквартир", "жилой комплекс", "мкд", "квартирный дом", "апартамент"],
+    },
+    "public": {
+        "label": "Общественное здание",
+        "keywords": ["общественное здание", "павильон", "музей", "выстав", "культур", "общественный центр"],
+    },
+    "school": {
+        "label": "Общеобразовательное учреждение",
+        "keywords": ["школ", "лицей", "гимназ"],
+    },
+    "kindergarten": {
+        "label": "Дошкольное учреждение",
+        "keywords": ["детский сад", "дошколь", "ясли"],
+    },
+    "hotel": {
+        "label": "Гостиница",
+        "keywords": ["гостиниц", "отель", "хостел"],
+    },
+    "office": {
+        "label": "Административное / офисное здание",
+        "keywords": ["офис", "административ", "бизнес-центр"],
+    },
+    "healthcare": {
+        "label": "Медицинское учреждение",
+        "keywords": ["больниц", "поликлиник", "медицин", "клиник"],
+    },
+    "retail": {
+        "label": "Торговое здание",
+        "keywords": ["магазин", "торгов", "супермаркет", "бутик"],
+    },
+    "food_service": {
+        "label": "Объект общественного питания",
+        "keywords": ["кафе", "ресторан", "столов", "кофейн"],
+    },
+    "culture": {
+        "label": "Культурно-досуговый объект",
+        "keywords": ["театр", "галере", "библиотек", "концерт", "культурно-досугов"],
+    },
+}
+
+
 def get_client(api_key: str):
-
     if not isinstance(api_key, str) or not api_key.strip():
-        raise ValueError(
-            "Не найден GEMINI_API_KEY. Добавь API-ключ "
-            "из Google AI Studio в Secrets или переменные окружения."
-        )
-
+        raise ValueError("Не найден GEMINI_API_KEY. Добавь API-ключ в переменные окружения.")
     key = api_key.strip().strip('"').strip("'")
-
     if key.lower().startswith("bearer "):
-        raise ValueError(
-            "Передан Bearer/OAuth-токен. Нужен API key "
-            "из Google AI Studio: "
-            "https://aistudio.google.com/app/apikey"
-        )
-
+        raise ValueError("Нужен API key из Google AI Studio, а не OAuth Bearer-токен.")
     return genai.Client(api_key=key)
 
 
 def prepare_image(image_bytes: bytes):
-
     image = Image.open(BytesIO(image_bytes))
-
-    image = ImageOps.exif_transpose(image)
-
-    image = image.convert("RGB")
-
-    image.thumbnail((2048, 2048))
-
+    image = ImageOps.exif_transpose(image).convert("RGB")
+    image.thumbnail((2560, 2560))
     output = BytesIO()
-
-    image.save(
-        output,
-        format="JPEG",
-        quality=88,
-        optimize=True,
-    )
-
+    image.save(output, format="JPEG", quality=92, optimize=True)
     output.seek(0)
-
     return Image.open(output).copy()
 
 
-def generate_with_retry(client, image, user_prompt):
+def detect_building_type(notes: str, selected_type: str = "") -> tuple[str, str]:
+    if selected_type in BUILDING_TYPES:
+        return selected_type, BUILDING_TYPES[selected_type]["label"]
 
+    text = (notes or "").lower()
+    for key, item in BUILDING_TYPES.items():
+        if any(word in text for word in item["keywords"]):
+            return key, item["label"]
+    return "unknown", "Тип здания не определён. Требуется уточнение пользователя."
+
+
+def normalize_city(city: str) -> str:
+    value = (city or "").lower()
+    aliases = {
+        "алматы": "Алматы",
+        "астана": "Астана",
+        "нур-султан": "Астана",
+        "шымкент": "Шымкент",
+        "караганда": "Караганда",
+        "қарағанды": "Караганда",
+        "актобе": "Актобе",
+        "ақтөбе": "Актобе",
+        "усть-каменогорск": "Усть-Каменогорск",
+        "өскемен": "Усть-Каменогорск",
+        "оскемен": "Усть-Каменогорск",
+        "атырау": "Атырау",
+        "тараз": "Тараз",
+    }
+    for alias, canonical in aliases.items():
+        if alias in value:
+            return canonical
+    return "default"
+
+
+def select_norms(building_type: str) -> list[dict]:
+    selected = []
+    for doc in NORMS:
+        applies = doc.get("applies_to", [])
+        if "all" in applies or building_type in applies:
+            selected.append(doc)
+    return selected
+
+
+def extract_json(text: str) -> dict:
+    if not text:
+        raise ValueError("ИИ вернул пустой ответ.")
+    cleaned = text.strip()
+    try:
+        result = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if not match:
+            raise ValueError("JSON не найден в ответе ИИ.")
+        result = json.loads(match.group(0))
+    if not isinstance(result, dict):
+        raise ValueError("Ответ ИИ должен быть JSON-объектом.")
+    return result
+
+
+def generate_with_retry(client, image, prompt):
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM_PROMPT,
         response_mime_type="application/json",
         temperature=0.1,
     )
-
     last_error = None
-
     for attempt in range(MAX_ATTEMPTS):
-
         try:
-
             response = client.models.generate_content(
                 model=MODEL_NAME,
-                contents=[
-                    image,
-                    user_prompt,
-                ],
+                contents=[image, prompt],
                 config=config,
             )
-
-            if not response.text:
-                raise ValueError(
-                    "Gemini вернул пустой ответ."
-                )
-
+            if not getattr(response, "text", None):
+                raise ValueError("Gemini вернул пустой ответ.")
             return response
-
-        except Exception as error:
-
-            last_error = error
-
-            error_text = str(error).lower()
-
-            temporary_errors = [
-                "503",
-                "unavailable",
-                "high demand",
-                "429",
-                "resource_exhausted",
-                "500",
-                "internal server error",
-                "internal",
-                "timeout",
-                "timed out",
-                "temporarily",
-                "connection reset",
-                "connection error",
-            ]
-
-            is_temporary = any(
-                item in error_text
-                for item in temporary_errors
-            )
-
-            if not is_temporary:
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            retryable = any(token in message for token in (
+                "503", "unavailable", "high demand", "429",
+                "resource_exhausted", "500", "internal server error",
+                "timeout", "timed out", "connection reset",
+                "connection error", "temporarily",
+            ))
+            if not retryable or attempt == MAX_ATTEMPTS - 1:
                 raise
-
-            if attempt == MAX_ATTEMPTS - 1:
-                break
-
-            delay = RETRY_DELAYS[attempt]
-
-            delay += random.uniform(0, 1)
-
-            time.sleep(delay)
-
-    raise RuntimeError(
-        "Gemini временно недоступен после "
-        f"{MAX_ATTEMPTS} попыток. "
-        f"Последняя ошибка: {last_error}"
-    )
+            time.sleep(RETRY_DELAYS[attempt] + random.uniform(0, 0.8))
+    raise RuntimeError(f"Gemini временно недоступен: {last_error}")
 
 
-def get_building_norms(building_type: str):
-
-    value = str(building_type).lower()
-
-    if any(x in value for x in [
-        "одноквартир",
-        "частный дом",
-        "коттедж",
-        "индивидуальный",
-    ]):
-
-        keys = ["residential_single"]
-
-    elif any(x in value for x in [
-        "обществен",
-        "павильон",
-        "музей",
-        "выстав",
-        "офис",
-        "школ",
-        "магазин",
-        "кафе",
-    ]):
-
-        keys = ["public"]
-
-    elif any(x in value for x in [
-        "многоквартир",
-        "жилой комплекс",
-        "квартирный дом",
-    ]):
-
-        keys = []
-
-    else:
-
-        keys = []
-
-    keys += [
-        "lighting",
-        "seismic",
-        "additional",
-    ]
-
-    result = []
-
-    for key in keys:
-        result.extend(NORMS.get(key, []))
-
-    return result
-
-
-def extract_json(text: str):
-
-    if not text:
-        raise ValueError("ИИ вернул пустой ответ.")
-
-    text = text.strip()
-
-    try:
-        return json.loads(text)
-
-    except json.JSONDecodeError:
-        pass
-
-    match = re.search(
-        r"\{.*\}",
-        text,
-        re.DOTALL,
-    )
-
-    if not match:
-        raise ValueError("JSON не найден в ответе ИИ.")
-
-    return json.loads(match.group(0))
-
-
-def calculate_score(checks):
-
+def calculate_score(checks: list[dict]) -> tuple[int | None, str, int, int, int]:
     confirmed = []
-
     for item in checks:
-
-        status = item.get("status")
-
-        confidence = item.get("confidence")
-
-        evidence = str(
-            item.get("evidence", "")
-        ).strip()
-
-        clause = str(
-            item.get("clause", "")
-        ).strip()
-
-        norm = str(
-            item.get("norm", "")
-        ).strip()
-
-        if len(evidence) < 15:
+        if item.get("status") not in ("ok", "error"):
             continue
-
-        if not clause:
+        if item.get("confidence") != "high":
             continue
-
-        if clause.lower() in (
-            "точный пункт требует сверки",
-            "не указан",
-            "неизвестно",
-        ):
+        if len(str(item.get("evidence", "")).strip()) < 15:
             continue
-
-        if not norm:
+        clause = str(item.get("clause", "")).strip().lower()
+        if not clause or "требует сверки" in clause or clause in ("не указан", "неизвестно"):
             continue
-
-        if confidence != "high":
+        if not str(item.get("norm", "")).strip():
             continue
+        confirmed.append(item)
 
-        if status in ("ok", "error"):
-            confirmed.append(item)
+    passed = sum(x["status"] == "ok" for x in confirmed)
+    failed = sum(x["status"] == "error" for x in confirmed)
+    warnings = sum(x.get("status") == "warning" for x in checks)
 
     if not confirmed:
+        return None, "Оценка соответствия не рассчитана: нет подтверждённых нормативных проверок.", passed, failed, warnings
 
-        return None, (
-            "Оценка не рассчитана. "
-            "Нет достаточного количества подтверждённых "
-            "нормативных проверок."
-        )
-
-    passed = sum(
-        item["status"] == "ok"
-        for item in confirmed
-    )
-
-    failed = sum(
-        item["status"] == "error"
-        for item in confirmed
-    )
-
-    score = round(
-        passed / len(confirmed) * 100
-    )
-
+    score = round(passed / len(confirmed) * 100)
     note = (
         f"Подтверждённых проверок: {len(confirmed)}. "
-        f"Соответствует: {passed}. "
-        f"Нарушения: {failed}. "
-        "Показатель предварительный."
+        f"Соответствует: {passed}. Нарушения: {failed}. "
+        "Проверки warning не включены в оценку."
     )
+    return score, note, passed, failed, warnings
 
-    return score, note
 
+def normalize_report(data: dict, building_key: str, building_label: str, city_key: str) -> dict:
+    raw_checks = data.get("checks", [])
+    if not isinstance(raw_checks, list):
+        raw_checks = []
 
-def normalize_report(data):
-
-    if not isinstance(data, dict):
-
-        raise ValueError(
-            "Некорректный формат ответа ИИ."
-        )
-
-    checks = data.get("checks", [])
-
-    if not isinstance(checks, list):
-        checks = []
-
-    valid_statuses = {
-        "ok",
-        "error",
-        "warning",
-    }
-
-    normalized = []
-
-    for item in checks:
-
-        if not isinstance(item, dict):
+    checks = []
+    valid_statuses = {"ok", "error", "warning"}
+    for raw in raw_checks:
+        if not isinstance(raw, dict):
             continue
-
-        status = str(
-            item.get("status", "warning")
-        ).lower().strip()
+        status = str(raw.get("status", "warning")).lower().strip()
+        confidence = str(raw.get("confidence", "low")).lower().strip()
+        clause = str(raw.get("clause", "Точный пункт требует сверки")).strip()
+        evidence = str(raw.get("evidence", "")).strip()
 
         if status not in valid_statuses:
             status = "warning"
-
-        confidence = str(
-            item.get("confidence", "low")
-        ).lower().strip()
-
-        if confidence not in (
-            "high",
-            "medium",
-            "low",
-        ):
+        if confidence not in ("high", "medium", "low"):
             confidence = "low"
 
-        clause = str(
-            item.get(
-                "clause",
-                "Точный пункт требует сверки",
-            )
-        ).strip()
-
-        evidence = str(
-            item.get("evidence", "")
-        ).strip()
-
-        if (
-            not clause
-            or clause.lower() == "точный пункт требует сверки"
-        ):
+        if not clause or "требует сверки" in clause.lower():
+            status = "warning"
+        if status in ("ok", "error") and (confidence != "high" or len(evidence) < 15):
             status = "warning"
 
-        if status == "ok" and len(evidence) < 15:
-            status = "warning"
-
-        if status == "ok" and confidence != "high":
-            status = "warning"
-
-        normalized.append({
-
-            "norm": str(
-                item.get(
-                    "norm",
-                    "Нормативный документ",
-                )
-            ),
-
+        checks.append({
+            "norm": str(raw.get("norm", "Нормативный документ")),
             "clause": clause,
-
-            "category": str(
-                item.get(
-                    "category",
-                    "Общая проверка",
-                )
-            ),
-
-            "zone": str(
-                item.get(
-                    "zone",
-                    "Не определено",
-                )
-            ),
-
+            "category": str(raw.get("category", "Общая проверка")),
+            "zone": str(raw.get("zone", "Не определено")),
             "status": status,
-
-            "comment": str(
-                item.get("comment", "")
-            ),
-
+            "comment": str(raw.get("comment", "")),
             "evidence": evidence,
-
-            "fix": str(
-                item.get("fix", "")
-            ),
-
+            "fix": str(raw.get("fix", "")),
             "confidence": confidence,
         })
 
-    score, score_note = calculate_score(
-        normalized
-    )
-
-    not_assessed = data.get(
-        "not_assessed",
-        [],
-    )
-
-    missing_data = data.get(
-        "missing_data",
-        [],
-    )
-
+    score, score_note, passed, failed, warnings = calculate_score(checks)
+    not_assessed = data.get("not_assessed", [])
+    missing_data = data.get("missing_data", [])
     if not isinstance(not_assessed, list):
         not_assessed = []
-
     if not isinstance(missing_data, list):
         missing_data = []
 
+    assessed_count = passed + failed
+    total_ai_checks = len(checks)
+    coverage = round(assessed_count / total_ai_checks * 100) if total_ai_checks else 0
+
+    city_profile = CITY_DATA.get(city_key, CITY_DATA["default"])
+
     return {
-
-        "building_type": str(
-            data.get(
-                "building_type",
-                "Не определено",
-            )
-        ),
-
-        "summary": str(
-            data.get(
-                "summary",
-                "Анализ завершён.",
-            )
-        ),
-
+        "building_type": str(data.get("building_type") or building_label),
+        "building_subtype": str(data.get("building_subtype", "Не определён")),
+        "city": city_profile["label"],
+        "climate_context": city_profile,
         "score": score,
-
         "score_note": score_note,
-
-        "checks": normalized,
-
+        "assessment_coverage": coverage,
+        "assessment_coverage_note": (
+            f"Подтверждено {assessed_count} из {total_ai_checks} проверок, "
+            f"предложенных ИИ. Warning не считается соответствием."
+        ),
+        "summary": str(data.get("summary", "Анализ завершён.")),
+        "checks": checks,
         "not_assessed": not_assessed,
-
         "missing_data": missing_data,
-
         "norm_catalog": NORM_CATALOG_URL,
+        "selected_norms": select_norms(building_key),
+        "score_breakdown": {"passed": passed, "failed": failed, "warnings": warnings},
+        "disclaimer": "Предварительный анализ. Не заменяет расчёты, проектную проверку и официальную экспертизу.",
     }
 
 
@@ -632,224 +368,118 @@ def analyze_drawing_bytes(
     image_bytes: bytes,
     api_key: str,
     notes: str = "",
+    city: str = "",
+    building_type: str = "",
 ) -> dict:
-
     try:
-
+        if not image_bytes:
+            raise ValueError("Файл чертежа пустой.")
         client = get_client(api_key)
-
         image = prepare_image(image_bytes)
 
-        norms = get_building_norms(notes)
+        building_key, building_label = detect_building_type(notes, building_type)
+        city_key = normalize_city(city)
+        city_profile = CITY_DATA.get(city_key, CITY_DATA["default"])
+        selected_norms = select_norms(building_key)
 
-        user_prompt = f"""
-Проведи предварительный архитектурный анализ изображения.
+        prompt = f"""
+ПРОЕКТНЫЕ ДАННЫЕ
+Тип здания, выбранный пользователем: {building_label}
+Типовой ключ: {building_key}
+Город: {city_profile['label']}
+Климатический контекст: {json.dumps(city_profile, ensure_ascii=False)}
+Описание пользователя: {notes or "Не предоставлено."}
 
-ДАННЫЕ ПРОЕКТА:
-{notes if notes.strip() else "Не предоставлены."}
+ПРИМЕНИМЫЕ ДОКУМЕНТЫ ИЗ КАТАЛОГА
+{json.dumps(selected_norms, ensure_ascii=False, indent=2)}
 
-НОРМАТИВНЫЕ ДОКУМЕНТЫ ДЛЯ ОРИЕНТИРА:
-{json.dumps(norms, ensure_ascii=False, indent=2)}
+ЗАДАЧИ АНАЛИЗА
+1. Определи помещения, функциональные связи, входы, коридоры, лестницы, двери и окна.
+2. Проверяй площади и размеры только если они читаемы или даны пользователем.
+3. Для общественных объектов учитывай конкретный подтип: школа, детсад, офис,
+   медицинское учреждение, торговля, питание, культура, гостиница.
+4. Проверяй пожарную безопасность, эвакуацию, доступность, естественное освещение,
+   инженерные зоны и полноту документации.
+5. Для города оцени климатические риски качественно: тепловая защита, перегрев,
+   солнцезащита, ветер, снег, водоотведение. Не назначай численные значения нагрузок.
+6. Для Алматы учитывай необходимость СП РК 2.03-31-2020 и микрозонирования участка.
+7. Для сейсмики, оснований, ветра и снега укажи, какие расчёты и исходные данные нужны.
+8. Не считай наличие окна доказательством нормативного КЕО или инсоляции.
+9. Если нормативный пункт неизвестен, clause = "Точный пункт требует сверки", status = warning.
+10. Не создавай искусственные проверки, чтобы заполнить отчёт.
 
-ВАЖНО:
-
-Список документов не содержит полного текста требований.
-Он не подтверждает актуальность и применимость документов.
-
-Не выдавай название документа за доказательство
-соответствия конкретному требованию.
-
-Не придумывай номера пунктов и размеры.
-
-Если конкретное требование неизвестно,
-используй статус warning.
-
-Не ставь ok только потому, что не заметил нарушения.
-
-Проводи только те проверки, для которых есть
-достаточные исходные данные.
-
-Верни JSON по заданной схеме.
+Верни JSON строго по системной схеме.
 """
-
-        response = generate_with_retry(
-            client,
-            image,
-            user_prompt,
-        )
-
+        response = generate_with_retry(client, image, prompt)
         data = extract_json(response.text)
-
-        return normalize_report(data)
+        return normalize_report(data, building_key, building_label, city_key)
 
     except Exception as error:
-
-        error_text = str(error)
-
-        lowered = error_text.lower()
-
-        if (
-            "access_token_type_unsupported" in lowered
-            or "api key not valid" in lowered
-            or "unauthenticated" in lowered
-            or "401" in lowered
-        ):
-
-            error_text = (
-                "Gemini не принимает GEMINI_API_KEY. "
-                "Проверь, что используется API key из Google AI Studio, "
-                "а не OAuth access token. "
-                "Имя переменной: GEMINI_API_KEY. "
-                "После замены ключа перезапусти приложение. "
-                f"Ответ Google: {error_text}"
-            )
-
-        elif (
-            "503" in lowered
-            or "unavailable" in lowered
-            or "high demand" in lowered
-        ):
-
-            error_text = (
-                "Сервис Gemini сейчас перегружен. "
-                "PLANWISE AI автоматически повторил запрос, "
-                "но сервер не восстановил соединение. "
-                "Подожди немного и запусти анализ ещё раз. "
-                f"Подробности: {error_text}"
-            )
-
-        elif (
-            "429" in lowered
-            or "resource_exhausted" in lowered
-        ):
-
-            error_text = (
-                "Превышен лимит запросов Gemini API. "
-                "Проверь квоту и ограничения своего проекта "
-                "в Google AI Studio. "
-                f"Подробности: {error_text}"
-            )
+        message = str(error)
+        low = message.lower()
+        if "401" in low or "unauthenticated" in low or "api key not valid" in low:
+            message = "Gemini не принимает GEMINI_API_KEY. Проверь API key в Google AI Studio. " + message
+        elif "429" in low or "resource_exhausted" in low:
+            message = "Превышена квота Gemini API. Проверь лимиты проекта. " + message
+        elif "503" in low or "unavailable" in low:
+            message = "Gemini временно перегружен. Повторные попытки не помогли. " + message
 
         return {
-
-            "error": f"Ошибка анализа: {error_text}",
-
+            "error": f"Ошибка анализа: {message}",
             "summary": "",
-
             "building_type": "Не определено",
-
+            "building_subtype": "Не определён",
+            "city": city or "Не выбран",
             "score": None,
-
             "score_note": "Оценка не рассчитана.",
-
+            "assessment_coverage": 0,
+            "assessment_coverage_note": "Анализ не завершён.",
             "checks": [],
-
             "not_assessed": [],
-
             "missing_data": [],
-
             "norm_catalog": NORM_CATALOG_URL,
         }
 
 
-def format_report_text(report):
-
-    if "error" in report:
+def format_report_text(report: dict) -> str:
+    if report.get("error"):
         return report["error"]
-
     score = report.get("score")
-
-    if score is None:
-        score_text = "Не рассчитана"
-
-    else:
-        score_text = f"{score}/100"
-
+    score_text = f"{score}/100" if score is not None else "Не рассчитана"
     lines = [
-
         "PLANWISE AI — Анализ чертежа",
-
-        "",
-
         f"Тип здания: {report.get('building_type')}",
-
-        f"Оценка: {score_text}",
-
+        f"Город: {report.get('city')}",
+        f"Оценка соответствия: {score_text}",
         report.get("score_note", ""),
-
-        "",
-
+        f"Полнота проверок: {report.get('assessment_coverage', 0)}%",
         report.get("summary", ""),
+        "",
+        "КЛИМАТИЧЕСКИЙ КОНТЕКСТ:",
     ]
-
+    profile = report.get("climate_context", {})
+    lines.extend(profile.get("climate_notes", []))
+    lines.extend(profile.get("seismic_notes", []))
     for item in report.get("checks", []):
-
         lines.extend([
-
             "",
-
             f"[{item['status'].upper()}] {item['norm']}",
-
             f"Пункт: {item['clause']}",
-
             f"Категория: {item['category']}",
-
             f"Зона: {item['zone']}",
-
             f"Замечание: {item['comment']}",
-
             f"Доказательство: {item['evidence']}",
-
             f"Рекомендация: {item['fix']}",
         ])
-
     if report.get("not_assessed"):
-
-        lines.extend([
-
-            "",
-
-            "НЕ ПРОВЕРЕНО:",
-        ])
-
+        lines.append("\nНЕ ПРОВЕРЕНО:")
         for item in report["not_assessed"]:
-
             if isinstance(item, dict):
-
-                lines.append(
-                    f"- {item.get('category', '')}: "
-                    f"{item.get('reason', '')}"
-                )
-
+                lines.append(f"- {item.get('category', '')}: {item.get('reason', '')}")
             else:
-
                 lines.append(f"- {item}")
-
     if report.get("missing_data"):
-
-        lines.extend([
-
-            "",
-
-            "НЕДОСТАЮЩИЕ ДАННЫЕ:",
-        ])
-
-        for item in report["missing_data"]:
-
-            lines.append(f"- {item}")
-
-    lines.extend([
-
-        "",
-
-        "Каталог нормативных документов РК:",
-
-        NORM_CATALOG_URL,
-
-        "",
-
-        "Результат является предварительным анализом, "
-        "а не официальной экспертизой.",
-    ])
-
+        lines.append("\nНЕДОСТАЮЩИЕ ДАННЫЕ:")
+        lines.extend(f"- {item}" for item in report["missing_data"])
+    lines.extend(["", report.get("disclaimer", ""), NORM_CATALOG_URL])
     return "\n".join(lines)
