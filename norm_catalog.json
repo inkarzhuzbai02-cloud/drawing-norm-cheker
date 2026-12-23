@@ -1,0 +1,286 @@
+{
+  "catalog_source": "https://new-shop.ksm.kz/egfntd/ntdgo/kds/",
+  "catalog_checked": "2026-12-23",
+  "notice": "Каталог документов и редакции необходимо повторно сверять перед каждым проектом. Этот JSON содержит маршрутизацию к документам, а не полный текст норм.",
+  "documents": [
+    {
+      "code": "СН РК 3.02-02-2023",
+      "title": "Проектирование одноквартирных жилых домов и их инженерных систем",
+      "applies_to": [
+        "single_family"
+      ],
+      "topics": [
+        "planning",
+        "fire",
+        "accessibility",
+        "engineering",
+        "site"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 3.02-01-2023",
+      "title": "Здания жилые многоквартирные",
+      "applies_to": [
+        "multi_family"
+      ],
+      "topics": [
+        "planning",
+        "fire",
+        "accessibility",
+        "engineering",
+        "site"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 3.02-07-2014",
+      "title": "Общественные здания и сооружения",
+      "applies_to": [
+        "public",
+        "education",
+        "healthcare",
+        "retail",
+        "food_service",
+        "culture",
+        "office"
+      ],
+      "topics": [
+        "planning",
+        "fire",
+        "accessibility",
+        "engineering",
+        "site"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 3.02-06-2023",
+      "title": "Проектирование гостиниц",
+      "applies_to": [
+        "hotel"
+      ],
+      "topics": [
+        "planning",
+        "fire",
+        "accessibility",
+        "engineering"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 3.02-08-2013",
+      "title": "Административные и бытовые здания",
+      "applies_to": [
+        "office"
+      ],
+      "topics": [
+        "planning",
+        "fire",
+        "accessibility",
+        "engineering"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 3.02-10-2011",
+      "title": "Дошкольные объекты образования",
+      "applies_to": [
+        "kindergarten"
+      ],
+      "topics": [
+        "planning",
+        "fire",
+        "accessibility",
+        "sanitary"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 3.02-11-2011",
+      "title": "Общеобразовательные учреждения",
+      "applies_to": [
+        "school"
+      ],
+      "topics": [
+        "planning",
+        "fire",
+        "accessibility",
+        "sanitary"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 2.02-01-2023",
+      "title": "Пожарная безопасность зданий и сооружений",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "fire",
+        "egress"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 2.04-01-2011",
+      "title": "Естественное и искусственное освещение",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "daylight",
+        "lighting"
+      ],
+      "source": "official_catalog",
+      "note": "Проверять действующую редакцию и изменения в каталоге."
+    },
+    {
+      "code": "СП РК 2.04-01-2017",
+      "title": "Строительная климатология",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "climate",
+        "thermal_design"
+      ],
+      "source": "official_catalog",
+      "amendments": "В каталоге указаны изменения от 13.05.2025."
+    },
+    {
+      "code": "СН РК 2.04-07-2022",
+      "title": "Тепловая защита зданий",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "thermal_design",
+        "energy"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СП РК 2.04-107-2022",
+      "title": "Тепловая защита зданий",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "thermal_design",
+        "energy"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СП РК 2.03-30-2017",
+      "title": "Строительство в сейсмических районах",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "seismic",
+        "structure"
+      ],
+      "source": "official_catalog",
+      "amendments": "В каталоге указаны изменения от 13.05.2025."
+    },
+    {
+      "code": "СП РК 2.03-31-2020",
+      "title": "Застройка территории города Алматы с учетом сейсмического микрозонирования",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "seismic",
+        "site"
+      ],
+      "source": "official_catalog",
+      "note": "Специальный документ для Алматы; требуется микрозонирование конкретного участка."
+    },
+    {
+      "code": "СН РК 3.01-01-2013",
+      "title": "Градостроительство. Планировка и застройка городских и сельских населенных пунктов",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "site",
+        "urban_planning"
+      ],
+      "source": "official_catalog",
+      "amendments": "В каталоге указаны изменения от 07.06.2024."
+    },
+    {
+      "code": "СН РК 4.02-01-2011",
+      "title": "Отопление, вентиляция и кондиционирование воздуха",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "hvac",
+        "engineering"
+      ],
+      "source": "official_catalog",
+      "amendments": "В каталоге указаны изменения от 19.06.2024."
+    },
+    {
+      "code": "СП РК 1.02-102-2014",
+      "title": "Инженерно-геологические изыскания для строительства",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "geology",
+        "foundations"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СН РК 5.01-02-2013",
+      "title": "Основания зданий и сооружений",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "geology",
+        "foundations"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СП РК EN 1991-1-3:2004/2011",
+      "title": "Воздействия на несущие конструкции. Снеговые нагрузки",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "snow_load"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "СП РК EN 1991-1-4:2005/2011",
+      "title": "Воздействия на несущие конструкции. Ветровые воздействия",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "wind_load"
+      ],
+      "source": "official_catalog"
+    },
+    {
+      "code": "МСН 3.02-05-2003",
+      "title": "Доступность зданий и сооружений для маломобильных групп населения",
+      "applies_to": [
+        "all"
+      ],
+      "topics": [
+        "accessibility"
+      ],
+      "source": "official_catalog",
+      "note": "Проверять применимость и актуальные национальные документы по доступности."
+    }
+  ]
+}
