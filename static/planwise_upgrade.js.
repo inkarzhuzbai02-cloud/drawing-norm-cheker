@@ -1,0 +1,163 @@
+/*
+PLANWISE AI — frontend integration patch.
+Подключи после основного JS через:
+<script src="/static/planwise_upgrade.js"></script>
+*/
+
+(function () {
+  const TYPES = [
+    ["unknown", "Выбери тип здания"],
+    ["single_family", "Одноквартирный жилой дом"],
+    ["multi_family", "Многоквартирный жилой дом"],
+    ["public", "Общественное здание (общее)"],
+    ["school", "Школа / лицей / гимназия"],
+    ["kindergarten", "Детский сад"],
+    ["hotel", "Гостиница / отель"],
+    ["office", "Офис / административное здание"],
+    ["healthcare", "Медицинское учреждение"],
+    ["retail", "Магазин / торговое здание"],
+    ["food_service", "Кафе / ресторан"],
+    ["culture", "Музей / выставочный / культурный объект"]
+  ];
+
+  const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+
+  function addBuildingTypeControl() {
+    const notes = document.getElementById("notesInput");
+    if (!notes || document.getElementById("buildingTypeInput")) return;
+
+    const wrap = document.createElement("div");
+    wrap.style.marginTop = "14px";
+    wrap.innerHTML = `
+      <label for="buildingTypeInput">4. Тип здания</label>
+      <select id="buildingTypeInput" style="width:100%;"></select>
+    `;
+    const select = wrap.querySelector("select");
+    select.innerHTML = TYPES.map(([value, label]) =>
+      `<option value="${esc(value)}">${esc(label)}</option>`
+    ).join("");
+
+    const notesBlock = notes.parentElement?.parentElement || notes.parentElement;
+    notesBlock?.parentNode?.insertBefore(wrap, notesBlock);
+  }
+
+  // Исправляет старый интерфейс: null не превращается в 0/100 или условные 50/100.
+  window.renderReport = function renderReport(data) {
+    if (!data || typeof data !== "object") {
+      return `<div>${esc(data)}</div>`;
+    }
+    if (data.error) {
+      return `<div style="color:var(--err)"><b>Ошибка анализа:</b> ${esc(data.error)}</div>`;
+    }
+
+    const hasScore = data.score !== null &&
+      data.score !== undefined &&
+      Number.isFinite(Number(data.score));
+    const score = hasScore ? Math.max(0, Math.min(100, Number(data.score))) : null;
+    const checks = Array.isArray(data.checks) ? data.checks : [];
+    const climate = data.climate_context || {};
+    const statusLabel = { ok: "Соответствует", error: "Нарушение", warning: "Требует проверки" };
+
+    let html = `
+      <section class="result-summary" style="padding:16px;border:1px solid var(--border);border-radius:12px;margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;">
+          <div>
+            <div style="font-size:12px;color:var(--muted)">Предварительное соответствие</div>
+            <div style="font-size:14px;margin-top:5px">${esc(data.building_type || "Тип не определён")} · ${esc(data.city || "Город не выбран")}</div>
+          </div>
+          <div style="font-size:26px;font-weight:800;color:${hasScore ? (score >= 80 ? "var(--ok)" : score >= 50 ? "var(--warn)" : "var(--err)") : "var(--muted)"}">
+            ${hasScore ? `${score}/100` : "Не рассчитана"}
+          </div>
+        </div>
+        <p style="margin:9px 0 0;color:var(--muted)">${esc(data.score_note || "Оценка рассчитывается только по подтверждённым проверкам.")}</p>
+        <p style="margin:6px 0 0;color:var(--muted)">Полнота проверок: ${esc(data.assessment_coverage ?? 0)}%. ${esc(data.assessment_coverage_note || "")}</p>
+        <p style="margin:12px 0 0">${esc(data.summary || "")}</p>
+      </section>
+    `;
+
+    if (climate.climate_region || climate.climate_notes?.length || climate.seismic_notes?.length) {
+      html += `<section style="padding:14px;border:1px solid var(--border);border-radius:12px;margin-bottom:14px">
+        <b>Климат и условия участка</b>
+        ${climate.climate_region ? `<p>${esc(climate.climate_region)}</p>` : ""}
+        ${(climate.climate_notes || []).map(x => `<p>• ${esc(x)}</p>`).join("")}
+        ${(climate.seismic_notes || []).map(x => `<p>• ${esc(x)}</p>`).join("")}
+        ${(climate.site_data_required || []).length ? `<p><b>Нужны исходные данные:</b></p><ul>${climate.site_data_required.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      </section>`;
+    }
+
+    html += checks.map(item => {
+      const status = item.status || "warning";
+      const color = status === "ok" ? "var(--ok)" : status === "error" ? "var(--err)" : "var(--warn)";
+      return `<article style="padding:14px;border:1px solid var(--border);border-radius:12px;margin-bottom:10px">
+        <div style="font-weight:700;color:${color}">${esc(statusLabel[status] || status)} · ${esc(item.norm || "Нормативный документ")}</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:5px">Пункт: ${esc(item.clause || "Требует сверки")} · ${esc(item.category || "")} · ${esc(item.zone || "")}</div>
+        <p><b>Замечание:</b> ${esc(item.comment || "")}</p>
+        <p><b>Доказательство:</b> ${esc(item.evidence || "")}</p>
+        <p><b>Рекомендация:</b> ${esc(item.fix || "")}</p>
+        <div style="font-size:12px;color:var(--muted)">Уверенность: ${esc(item.confidence || "low")}</div>
+      </article>`;
+    }).join("");
+
+    if (Array.isArray(data.not_assessed) && data.not_assessed.length) {
+      html += `<section style="padding:14px;border:1px solid var(--border);border-radius:12px;margin-top:12px">
+        <b>Не удалось проверить</b><ul>${data.not_assessed.map(item =>
+          `<li>${esc(typeof item === "object" ? `${item.category || ""}: ${item.reason || ""}` : item)}</li>`
+        ).join("")}</ul>
+      </section>`;
+    }
+
+    if (Array.isArray(data.missing_data) && data.missing_data.length) {
+      html += `<section style="padding:14px;border:1px solid var(--border);border-radius:12px;margin-top:12px">
+        <b>Недостающие данные</b><ul>${data.missing_data.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
+      </section>`;
+    }
+
+    html += `<p style="font-size:12px;color:var(--muted);margin-top:14px">${esc(data.disclaimer || "Предварительный анализ. Не заменяет профессиональную проверку.")}</p>`;
+    return html;
+  };
+
+  window.checkDrawing = async function checkDrawing() {
+    const fileInput = document.getElementById("fileInput");
+    const cityInput = document.getElementById("cityInput");
+    const notesInput = document.getElementById("notesInput");
+    const typeInput = document.getElementById("buildingTypeInput");
+    const resultBox = document.getElementById("checkerResult");
+    const button = document.getElementById("checkBtn");
+
+    if (!fileInput?.files?.length) {
+      alert("Сначала выбери изображение чертежа.");
+      return;
+    }
+
+    const form = new FormData();
+    form.append("file", fileInput.files[0]);
+    form.append("city", cityInput?.value || "");
+    form.append("notes", notesInput?.value || "");
+    form.append("building_type", typeInput?.value || "unknown");
+
+    if (button) button.disabled = true;
+    if (resultBox) {
+      resultBox.innerHTML = '<span style="color:var(--accent)">PLANWISE AI анализирует чертёж...</span>';
+    }
+
+    try {
+      const response = await fetch("/api/check", { method: "POST", body: form });
+      const data = await response.json();
+      if (!response.ok && !data.error) data.error = `Ошибка сервера (${response.status}).`;
+      window.lastReportData = data;
+      if (resultBox) resultBox.innerHTML = window.renderReport(data);
+    } catch (error) {
+      if (resultBox) resultBox.textContent = `Не удалось связаться с сервером: ${error.message}`;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", addBuildingTypeControl);
+  } else {
+    addBuildingTypeControl();
+  }
+})();
