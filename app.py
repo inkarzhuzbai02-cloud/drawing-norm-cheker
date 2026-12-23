@@ -29,7 +29,7 @@ from db import (
     save_state,
 )
 from analyzer import analyze_drawing_bytes, calculate_score
-from chat_bot import ask_model, get_api_key as get_gemini_key
+from chat_bot import ask_model, get_api_key as get_gemini_key, describe_api_error
 
 
 # ============================================================
@@ -1387,23 +1387,63 @@ def show_report(report):
     st.subheader(tr["result"])
 
     score = get_report_score(report)
+    arch_score = report.get("architecture_score")
 
-    st.metric(
-        "Предварительное соответствие",
-        score_label(score),
-    )
+    labels = {
+        "ru": ("Архитектурное качество", "Подтверждённое соответствие нормам РК",
+               "Преимущества проекта", "Стоит обратить внимание", "Недостаточно данных для архитектурной оценки",
+               "Нормативные проверки", "Подтверждённые нарушения", "Нет подтверждённых нарушений. Это не означает полного соответствия.", "Потенциальные нарушения требуют сверки", "Дополнительные исходные данные"),
+        "kk": ("Сәулеттік сапа", "ҚР нормаларына расталған сәйкестік",
+               "Жобаның артықшылықтары", "Назар аудару керек", "Сәулеттік бағалау үшін дерек жеткіліксіз",
+               "Нормативтік тексерулер", "Расталған бұзушылықтар", "Расталған бұзушылықтар жоқ. Бұл толық сәйкестікті білдірмейді.", "Ықтимал бұзушылықтарды нақтылау керек", "Қосымша бастапқы деректер"),
+        "en": ("Architectural quality", "Verified KZ code compliance",
+               "Design strengths", "Areas for improvement", "Insufficient data for design assessment",
+               "Code checks", "Verified violations", "No verified violations. This does not establish full compliance.", "Potential violations require verification", "Additional project information"),
+    }[lang]
 
-    if score is not None:
-        st.progress(score / 100)
-
-    st.info(report.get("summary", ""))
+    c1, c2 = st.columns(2)
+    c1.metric(labels[0], score_label(arch_score))
+    c2.metric(labels[1], score_label(score))
+    st.caption(report.get("architecture_score_note", ""))
+    if arch_score is not None:
+        st.progress(arch_score / 100)
     _, score_note, _, _, _ = calculate_score(
         [item for item in report.get("checks", []) if isinstance(item, dict)]
     )
     st.caption(score_note)
+    st.info(report.get("summary", ""))
+
+    arch = report.get("architecture_review", [])
+    groups = [
+        ("🟢 " + labels[2], [x for x in arch if x.get("rating") is not None and x["rating"] >= 3]),
+        ("🟡 " + labels[3], [x for x in arch if x.get("rating") is not None and x["rating"] < 3]),
+        ("⚪ " + labels[4], [x for x in arch if x.get("rating") is None]),
+    ]
+    for heading, items in groups:
+        if not items:
+            continue
+        st.subheader(heading)
+        for item in items:
+            rating = item.get("rating")
+            suffix = f" · {rating}/4" if rating is not None else ""
+            with st.expander(f"{item.get('label', '')} · {item.get('zone', '')}{suffix}", expanded=True):
+                st.write(item.get("comment", ""))
+                if item.get("evidence"):
+                    st.write(tx("Доказательство:"), item["evidence"])
+                if item.get("recommendation"):
+                    st.write(tx("Рекомендация:"), item["recommendation"])
+
+    st.subheader(labels[5])
+    confirmed = [x for x in report.get("checks", []) if x.get("status") == "error" and x.get("norm_verified") is True]
+    if confirmed:
+        st.error(f"{labels[6]}: {len(confirmed)}")
+    else:
+        st.caption(labels[7])
+    if any(x.get("potential_issue") for x in report.get("checks", [])):
+        st.warning(labels[8])
 
     for item in report.get("checks", []):
-        status = item.get("status", "warning")
+        status = item.get("status", "warning") if item.get("norm_verified") is True else "warning"
 
         icon = {
             "ok": "🟢",
@@ -1425,22 +1465,26 @@ def show_report(report):
                 "Уверенность: " + str(item.get("confidence", "low"))
             )
 
-    if report.get("not_assessed"):
-        st.subheader("Не удалось проверить")
+    climate = report.get("climate_context") or {}
+    if climate:
+        with st.expander({"ru": "Город и климатические условия", "kk": "Қала және климаттық жағдайлар", "en": "City and climate"}[lang]):
+            st.write(climate.get("label", report.get("city", "")))
+            for note in climate.get("climate_notes", []) + climate.get("seismic_notes", []):
+                st.write("•", note)
 
-        for item in report["not_assessed"]:
-            if isinstance(item, dict):
-                st.warning(
-                    f"{item.get('category')}: {item.get('reason')}"
-                )
-            else:
-                st.warning(str(item))
-
-    if report.get("missing_data"):
-        st.subheader("Недостающие данные")
-
-        for item in report["missing_data"]:
-            st.write("•", item)
+    if report.get("not_assessed") or report.get("missing_data"):
+        with st.expander(labels[9]):
+            if report.get("not_assessed"):
+                st.write(tx("Не удалось проверить"))
+                for item in report["not_assessed"]:
+                    if isinstance(item, dict):
+                        st.write(f"• {item.get('category', '')}: {item.get('reason', '')}")
+                    else:
+                        st.write("•", str(item))
+            if report.get("missing_data"):
+                st.write(tx("Недостающие данные"))
+                for item in report["missing_data"]:
+                    st.write("•", item)
 
     st.caption(
         "Предварительный анализ ИИ. Не заменяет профессиональную "
@@ -1458,35 +1502,58 @@ def queue_chat_prompt(prompt):
         return False
     st.session_state.pending_chat = {
         "prompt": prompt,
+        "user_added": False,
         "user_saved": False,
-        "answer": None,
         "attempted": False,
     }
     return True
 
 
+def record_db_warning(error):
+    """Не выводим токены, ключи, SQL и содержимое сообщения в интерфейс."""
+    code = str(getattr(error, "code", "") or "")
+    safe_code = code if re.fullmatch(r"[A-Z0-9_-]{1,16}", code) else ""
+    detail = type(error).__name__ + (f" ({safe_code})" if safe_code else "")
+    st.session_state["chat_db_warning"] = detail
+
+
+def save_chat_safely(message):
+    try:
+        save_chat_message(message)
+        return True
+    except Exception as error:
+        record_db_warning(error)
+        return False
+
+
 def process_pending_chat():
-    """Обрабатываем запрос один раз; при сбое допускаем явный повтор."""
+    """Ответ Gemini не зависит от возможности записать историю в Supabase."""
     pending = st.session_state.get("pending_chat")
-    if not pending or pending["attempted"]:
+    if not pending or pending.get("attempted"):
         return False
     pending["attempted"] = True
 
-    if not pending["user_saved"]:
+    if not pending.get("user_added", pending.get("user_saved", False)):
         message = {"role": "user", "content": pending["prompt"]}
-        save_chat_message(message)
         st.session_state.chat.append(message)
-        pending["user_saved"] = True
+        pending["user_added"] = True
+        # Не блокируем получение ответа при сбое сохранения.
+        pending["user_saved"] = save_chat_safely(message)
 
-    if pending["answer"] is None:
+    try:
         key = get_gemini_key()
         if not key:
             raise ValueError("Не найден GEMINI_API_KEY.")
-        pending["answer"] = ask_model(st.session_state.chat[-20:], key)
+        answer = ask_model(st.session_state.chat[-20:], key)
+    except Exception as error:
+        pending["api_error"] = describe_api_error(error)
+        return False
 
-    message = {"role": "assistant", "content": pending["answer"]}
-    save_chat_message(message)
+    message = {"role": "assistant", "content": answer}
     st.session_state.chat.append(message)
+    # Если вопрос не был сохранён, не записываем отдельно ответ в базу.
+    if pending.get("user_saved"):
+        save_chat_safely(message)
     st.session_state.pop("pending_chat", None)
     return True
 
@@ -1512,7 +1579,10 @@ def add_news_to_chat(article):
         return
 
     st.session_state.page = "assistant"
-    save_state(page="assistant")
+    try:
+        save_state(page="assistant")
+    except Exception as error:
+        record_db_warning(error)
     st.rerun()
 
 
@@ -1922,7 +1992,8 @@ if page == "dashboard":
         for report in reversed(st.session_state.reports[-3:]):
             st.write(
                 f'📐 {report.get("building_type", "Объект")} · '
-                f'{score_label(get_report_score(report))}'
+                f'Архитектура: {score_label(report.get("architecture_score"))} · '
+                f'Нормы РК: {score_label(get_report_score(report))}'
             )
     else:
         st.info(dt["no_reports"])
@@ -2149,7 +2220,15 @@ elif page == "assistant":
             clear_chat()
             st.session_state.chat = []
             st.session_state.pop("pending_chat", None)
+            st.session_state.pop("chat_db_warning", None)
             st.rerun()
+
+    if st.session_state.get("chat_db_warning"):
+        st.warning({
+            "ru": "Supabase: не удалось подтвердить сохранение части данных. Чат работает, но эти сообщения могут не сохраниться после выхода.",
+            "kk": "Supabase: кейбір деректердің сақталуы расталмады. Чат жұмыс істейді, бірақ шыққаннан кейін хабарлар сақталмауы мүмкін.",
+            "en": "Supabase: some data could not be confirmed saved. Chat works, but affected messages may be lost after sign-out.",
+        }[lang] + " " + st.session_state["chat_db_warning"])
 
     for message in st.session_state.chat:
         with st.chat_message(message["role"]):
@@ -2161,19 +2240,10 @@ elif page == "assistant":
         st.rerun()
 
     if pending and pending["attempted"]:
-        if pending.get("error_kind") == "missing_key":
-            st.error(tx("Не найден GEMINI_API_KEY."))
+        if pending.get("api_error"):
+            st.error(pending["api_error"])
         else:
-            st.error({
-                "ru": "Сбой получения или сохранения ответа. Проверь подключение к Gemini и базе данных.",
-                "kk": "Жауапты алу немесе сақтау қатесі. Gemini мен дерекқор байланысын тексер.",
-                "en": "Could not obtain or save the answer. Check Gemini and database connectivity.",
-            }[lang])
-        st.warning({
-            "ru": "Ответ не получен. Повтори запрос или отмени его.",
-            "kk": "Жауап алынбады. Сұрауды қайтала немесе бас тарт.",
-            "en": "No answer received. Retry or cancel the request.",
-        }[lang])
+            st.warning("Предыдущий запрос был прерван. Повтори его или отмени.")
         retry_col, cancel_col = st.columns(2)
         with retry_col:
             if st.button({"ru": "Повторить запрос", "kk": "Қайталау", "en": "Retry"}[lang]):
@@ -2185,18 +2255,16 @@ elif page == "assistant":
                 st.rerun()
 
     elif pending:
-        if not pending["user_saved"]:
+        if not pending.get("user_added", pending.get("user_saved", False)):
             with st.chat_message("user"):
                 st.markdown(pending["prompt"])
         with st.spinner(tx("AI Architect думает...")):
             try:
                 process_pending_chat()
             except Exception as error:
-                pending["error_kind"] = (
-                    "missing_key" if isinstance(error, ValueError)
-                    and str(error) == "Не найден GEMINI_API_KEY." else "request_failed"
+                pending["api_error"] = (
+                    "Ошибка обработчика чата: " + type(error).__name__
                 )
-        # Перерисовываем историю; после ошибки нужен явный повтор.
         st.rerun()
 
 
@@ -2462,7 +2530,7 @@ elif page == "analytics":
     average = sum(scores) / len(scores) if scores else None
 
     c3.metric(
-        tx("Средняя оценка"),
+        {"ru": "Среднее соответствие нормам", "kk": "Нормаларға орташа сәйкестік", "en": "Mean code compliance"}[lang],
         f"{average:.1f}/100" if average is not None else score_label(None),
     )
 
@@ -2497,6 +2565,21 @@ elif page == "analytics":
             f"{tx('Лучший результат:')} {best_score:.1f}/100"
         )
 
+    arch_scores = [
+        (i, report["architecture_score"])
+        for i, report in enumerate(st.session_state.reports, start=1)
+        if isinstance(report.get("architecture_score"), (float, int))
+        and not isinstance(report["architecture_score"], bool)
+    ]
+    if arch_scores:
+        st.subheader({"ru": "Архитектурное качество", "kk": "Сәулеттік сапа", "en": "Architectural quality"}[lang])
+        st.metric(tx("Средняя оценка"), f"{sum(x[1] for x in arch_scores) / len(arch_scores):.1f}/100")
+        arch_chart = pd.DataFrame({
+            tx("Проверка"): [i for i, _ in arch_scores],
+            "Architecture / 100": [value for _, value in arch_scores],
+        }).set_index(tx("Проверка"))
+        st.line_chart(arch_chart)
+
     if st.session_state.projects:
         st.subheader(tx("Бюджеты проектов"))
 
@@ -2518,7 +2601,7 @@ elif page == "analytics":
             ),
         )
 
-    if not scores and not st.session_state.projects:
+    if not scores and not arch_scores and not st.session_state.projects:
         st.info(
             "Здесь появится статистика после создания проектов "
             "и выполнения анализа чертежей."

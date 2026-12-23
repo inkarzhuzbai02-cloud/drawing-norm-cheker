@@ -31,6 +31,17 @@ CITY_DATA = load_json("city_profiles.json")
 NORMS = NORM_DATA["documents"]
 
 
+# Рубрика архитектурного качества: 5 равновесных критериев,
+# каждый оценивается по шкале 0–4. Это авторская учебная методика, не нормы РК.
+ARCH_CRITERIA = {
+    "zoning": "Функциональное зонирование",
+    "circulation": "Маршруты и удобство перемещения",
+    "usability": "Удобство и пропорции помещений",
+    "daylight": "Потенциал естественного освещения",
+    "adjacency": "Связи помещений и организация обслуживания",
+}
+MIN_ARCH_CRITERIA = 3
+
 SYSTEM_PROMPT = """
 Ты — архитектурный AI-ассистент PLANWISE AI для предварительной проверки
 архитектурных чертежей по нормативным документам Республики Казахстан.
@@ -68,11 +79,53 @@ high: ясное изображение + однозначное доказат�
 medium: часть данных видна, но требуется подтверждение.
 low: вывод предварительный или данных мало.
 
+АРХИТЕКТУРНЫЙ РАЗБОР (ОТДЕЛЬНО ОТ НОРМ):
+Сначала подробно разбери именно видимую планировку и её достоинства и недостатки,
+затем дай нормативную часть. Не замещай разбор перечнем инженерных изысканий.
+Оцени пять критериев: zoning, circulation, usability, daylight, adjacency.
+Применяй их с учётом типа здания, назначения и предполагаемых пользователей.
+- zoning: разделение и состав функций, приватные и общие зоны.
+- circulation: понятность входов и связей, видимые двери и пути, лишние проходы.
+- usability: пригодность видимых пропорций, размеров и организации помещений;
+  не измеряй изображение без масштаба и не выдумывай площади.
+- daylight: видимое расположение окон и потенциал дневного света,
+  не заявляй нормативную инсоляцию или КЕО без расчёта.
+- adjacency: логика соседства помещений, бытовых или служебных связей.
+Каждый criterion_id встречается ровно один раз.
+rating: 0 — серьёзный видимый недостаток; 1 — слабое решение;
+2 — существенные возможности улучшения; 3 — в целом удачно;
+4 — убедительно удачное решение. null — критерий нельзя оценить.
+Нельзя ставить 0 или 2 просто из-за отсутствия информации.
+Для любой числовой оценки нужны конкретные видимые факты, а не общие советы.
+Для нечитаемого чертежа, фасада или фрагмента ставь null там, где планировка неизвестна.
+Уверенность high/medium/low в архитектурной части относится исключительно
+к наблюдаемым фактам, не к нормам.
+В summary дай главный архитектурный вывод, не своди его к отсутствию документов.
+Не выдавай анализ за проверку безопасности. Если замечена потенциальная
+серьёзная проблема, укажи её в нормативных checks со статусом warning
+и potential_issue = true только при конкретном видимом факте;
+поясни, какой документ/расчёт нужен для подтверждения.
+Недостающие данные сами по себе не считаются потенциальным нарушением.
+В not_assessed и missing_data перечисляй только относящееся к проекту,
+без дублирования и без влияния на архитектурные баллы.
+Названия документов в каталоге не являются текстом проверенного пункта.
+
 ВЕРНИ СТРОГО JSON:
 {
   "building_type": "идентифицированный тип",
   "building_subtype": "подтип или неизвестно",
-  "summary": "краткое заключение",
+  "summary": "конкретное архитектурное заключение",
+  "architecture_review": [
+    {
+      "criterion_id": "zoning",
+      "rating": null,
+      "zone": "участок плана",
+      "comment": "конкретная оценка архитектурного решения",
+      "evidence": "видимый факт на чертеже",
+      "recommendation": "что улучшить или сохранить",
+      "confidence": "low"
+    }
+  ],
   "checks": [
     {
       "norm": "код и название документа",
@@ -80,6 +133,7 @@ low: вывод предварительный или данных мало.
       "category": "планировка/пожарная безопасность/доступность/освещение/климат/сейсмика/инженерия/генплан",
       "zone": "помещение или зона",
       "status": "warning",
+      "potential_issue": false,
       "comment": "что проверяется и результат",
       "evidence": "что конкретно видно на изображении",
       "fix": "что предоставить или исправить",
@@ -263,6 +317,8 @@ def calculate_score(checks: list[dict]) -> tuple[int | None, str, int, int, int]
     for item in checks:
         if item.get("status") not in ("ok", "error"):
             continue
+        if item.get("norm_verified") is not True:
+            continue
         if item.get("confidence") != "high":
             continue
         if len(str(item.get("evidence", "")).strip()) < 15:
@@ -279,7 +335,7 @@ def calculate_score(checks: list[dict]) -> tuple[int | None, str, int, int, int]
     warnings = sum(x.get("status") == "warning" for x in checks)
 
     if not confirmed:
-        return None, "Оценка соответствия не рассчитана: нет подтверждённых нормативных проверок.", passed, failed, warnings
+        return None, "Оценка соответствия не рассчитана: нет подтверждённых нормативных проверок. Для этого необходим актуальный текст применимых требований, а не только названия документов.", passed, failed, warnings
 
     score = round(passed / len(confirmed) * 100)
     note = (
@@ -288,6 +344,57 @@ def calculate_score(checks: list[dict]) -> tuple[int | None, str, int, int, int]
         "Проверки warning не включены в оценку."
     )
     return score, note, passed, failed, warnings
+
+
+def normalize_architecture(raw_review):
+    """Одна оценка на критерий; непроверяемые и дублированные не учитываются."""
+    rows = raw_review if isinstance(raw_review, list) else []
+    result = []
+    for key, label in ARCH_CRITERIA.items():
+        matches = [
+            x for x in rows
+            if isinstance(x, dict) and x.get("criterion_id") == key
+        ]
+        raw = matches[0] if len(matches) == 1 else {}
+        rating = raw.get("rating")
+        confidence = str(raw.get("confidence", "low")).lower().strip()
+        evidence = str(raw.get("evidence") or "").strip()
+        comment = str(raw.get("comment") or "").strip()
+        if (
+            type(rating) is not int or not 0 <= rating <= 4
+            or confidence not in ("high", "medium")
+            or len(evidence) < 15 or not comment
+        ):
+            rating = None
+        result.append({
+            "criterion_id": key,
+            "label": label,
+            "rating": rating,
+            "zone": str(raw.get("zone") or "Не определено"),
+            "comment": comment or "Недостаточно читаемых данных для оценки.",
+            "evidence": evidence,
+            "recommendation": str(raw.get("recommendation") or ""),
+            "confidence": confidence if confidence in ("high", "medium", "low") else "low",
+        })
+
+    rated = [x["rating"] for x in result if x["rating"] is not None]
+    count = len(rated)
+    total = len(ARCH_CRITERIA)
+    score = round(sum(rated) / (4 * count) * 100) if count >= MIN_ARCH_CRITERIA else None
+    note = (
+        f"Оценено {count} из {total} критериев. "
+        "Баллы отражают предварительную оценку ИИ по читаемой части планировки, "
+        "а не соблюдение строительных норм."
+    )
+    if score is None:
+        note += f" Для итоговой оценки требуется минимум {MIN_ARCH_CRITERIA} читаемых критерия."
+    return {
+        "architecture_review": result,
+        "architecture_score": score,
+        "architecture_coverage": count,
+        "architecture_total": total,
+        "architecture_score_note": note,
+    }
 
 
 def normalize_report(data: dict, building_key: str, building_label: str, city_key: str) -> dict:
@@ -312,7 +419,11 @@ def normalize_report(data: dict, building_key: str, building_label: str, city_ke
 
         if not clause or "требует сверки" in clause.lower():
             status = "warning"
-        if status in ("ok", "error") and (confidence != "high" or len(evidence) < 15):
+        # В текущем каталоге нет проверенной базы текстов требований.
+        # Признак подтверждения назначается только сервером, не моделью.
+        norm_verified = False
+        potential_issue = (status == "error" or raw.get("potential_issue") is True) and len(evidence) >= 15
+        if status in ("ok", "error"):
             status = "warning"
 
         checks.append({
@@ -321,6 +432,8 @@ def normalize_report(data: dict, building_key: str, building_label: str, city_ke
             "category": str(raw.get("category", "Общая проверка")),
             "zone": str(raw.get("zone", "Не определено")),
             "status": status,
+            "norm_verified": norm_verified,
+            "potential_issue": potential_issue,
             "comment": str(raw.get("comment", "")),
             "evidence": evidence,
             "fix": str(raw.get("fix", "")),
@@ -354,6 +467,7 @@ def normalize_report(data: dict, building_key: str, building_label: str, city_ke
             f"предложенных ИИ. Warning не считается соответствием."
         ),
         "summary": str(data.get("summary", "Анализ завершён.")),
+        **normalize_architecture(data.get("architecture_review")),
         "checks": checks,
         "not_assessed": not_assessed,
         "missing_data": missing_data,
@@ -407,6 +521,9 @@ def analyze_drawing_bytes(
 8. Не считай наличие окна доказательством нормативного КЕО или инсоляции.
 9. Если нормативный пункт неизвестен, clause = "Точный пункт требует сверки", status = warning.
 10. Не создавай искусственные проверки, чтобы заполнить отчёт.
+11. Заполни архитектурную рубрику из пяти критериев отдельно от нормативных проверок.
+12. Приводи конкретные наблюдения, зоны и полезные рекомендации, а не общие замечания.
+13. Если точный текст требования не передан, не подтверждай соответствие или нарушение.
 
 Верни JSON строго по системной схеме.
 """
@@ -450,13 +567,28 @@ def format_report_text(report: dict) -> str:
         "PLANWISE AI — Анализ чертежа",
         f"Тип здания: {report.get('building_type')}",
         f"Город: {report.get('city')}",
-        f"Оценка соответствия: {score_text}",
+        f"Архитектурное качество: {report.get('architecture_score') if report.get('architecture_score') is not None else 'Не рассчитано'}"
+        + ("/100" if report.get("architecture_score") is not None else ""),
+        report.get("architecture_score_note", ""),
+        f"Оценка соответствия нормам: {score_text}",
         report.get("score_note", ""),
         f"Полнота проверок: {report.get('assessment_coverage', 0)}%",
         report.get("summary", ""),
         "",
-        "КЛИМАТИЧЕСКИЙ КОНТЕКСТ:",
+        "АРХИТЕКТУРНЫЙ РАЗБОР:",
     ]
+    for item in report.get("architecture_review", []):
+        rating = item.get("rating")
+        lines.extend([
+            "",
+            f"Архитектура — {item.get('label', '')}: {rating}/4" if rating is not None
+            else f"Архитектура — {item.get('label', '')}: не оценено",
+            f"Зона: {item.get('zone', '')}",
+            f"Оценка: {item.get('comment', '')}",
+            f"Доказательство: {item.get('evidence', '')}",
+            f"Рекомендация: {item.get('recommendation', '')}",
+        ])
+    lines.extend(["", "КЛИМАТИЧЕСКИЙ КОНТЕКСТ:"])
     profile = report.get("climate_context", {})
     lines.extend(profile.get("climate_notes", []))
     lines.extend(profile.get("seismic_notes", []))
